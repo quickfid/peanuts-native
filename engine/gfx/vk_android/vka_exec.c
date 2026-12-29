@@ -31,7 +31,7 @@ static qstate S;
 enum { NQS = 8 };
 static qstate g_qs[NQS]; static int g_nqs;
 enum { NSLOT = 8 };
-enum { NCHUNK = 32 };
+enum { NCHUNK = 80, NCHUNK_SHORT = 32 };   // the parts a submission may have after its first (chunk); how many of its parts are cut at DM_VK_CHUNK draws, the later ones at twice that (part_draws)
 static struct { VkCommandBuffer cb; uint64_t fence; VkCommandBuffer x[NCHUNK]; VkFence vf; int vf_on; } g_slot[NSLOT];   // vf: set when its commit had no timeline signal (vf_on)   // x: the command buffers a submission goes on in once it hands its first part to the queue (chunk)
 static unsigned g_slot_i;
 static _Atomic unsigned g_parts_submitted[NSLOT];
@@ -739,6 +739,7 @@ static void chunk(void) {
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_next_split_probe = 0; g_n_chunks++;
 }
+static uint64_t part_draws(int n) { return g_nx < NCHUNK_SHORT ? (uint64_t)n : 2 * (uint64_t)n; }
 // DM_VK_CHUNK_PASS's default, on its own line to change after a wider comparison: 150 since 2026-11-21 (was 600), measured only on Breath of the Wild with
 // Turnip (see DM_VK_CHUNK above). Each in-pass split ends the pass and opens it again with loadOp LOAD, a store and a load of its targets on a tiler, in every game
 #define VKA_CHUNK_PASS_DEFAULT 150   // DM_VK_CHUNK_PASS default
@@ -757,9 +758,9 @@ static inline void chunk_check(void) {
     }
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
-    if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end(); chunk(); return; }
+    if (g_chunk_draws > 0 && in >= part_draws(g_chunk_draws) && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end(); chunk(); return; }
     int cp = VKA_ENV("DM_VK_CHUNK_PASS", VKA_CHUNK_PASS_DEFAULT);   // the default above
-    if (cp > 0 && in >= (uint64_t)cp) {
+    if (cp > 0 && in >= part_draws(cp)) {
         int defer = VKA_ENV("DM_VK_CHUNK_PASS_DEFER", 1);
         if ((defer && g_stat_draws < g_next_split_probe) || !vka_rp_open_for(&S.rt, S.has_rt)) return;
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);
@@ -774,7 +775,7 @@ static inline void chunk_check(void) {
                 parts_peek(k);
                 if (submitted >= g_part_seen + 2) {
                     if (VKA_ENV("DM_VK_PARTLOG", 0)) VLOG("part split deferred: %u accepted parts unfinished", submitted - g_part_seen);
-                    g_next_split_probe = g_stat_draws + (uint64_t)cp;
+                    g_next_split_probe = g_stat_draws + part_draws(cp);
                     return;
                 }
             }

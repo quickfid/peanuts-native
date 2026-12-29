@@ -1,0 +1,133 @@
+name: Build Peanuts Native APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: Application ID suffix (peanutsdev installs alongside official Peanuts)
+        type: string
+        default: 'peanutsdev'
+      label:
+        description: App launcher name
+        type: string
+        default: 'Peanuts Native dev'
+      version:
+        description: App version string
+        type: string
+        default: '0.2.3-dev'
+      publish_release:
+        description: Publish APK as a GitHub pre-release
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build full Android APK (with on-device packer)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends zsh ninja-build cmake perl curl git patch pkg-config zlib1g-dev
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: .github/requirements/lint.txt
+
+      - name: Install Python build dependencies
+        run: python -m pip install -r .github/requirements/lint.txt
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Android SDK 36 and NDK 28.2.13676358
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+          NDK="$SDK/ndk/28.2.13676358"
+          test -d "$NDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+
+      - name: Prepare Rust toolchain (from crates/rust-toolchain.toml)
+        run: |
+          cd crates
+          rustup show
+          rustc --version
+          cargo --version
+
+      - name: Fetch large game tables
+        run: |
+          if [ -f scripts/tables.py ]; then
+            python3 scripts/tables.py get
+          fi
+
+      - name: Cache on-device packer native stage
+        id: pack-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/packwork/stage
+          key: packstage-v1-${{ hashFiles('packer/android/build.sh', 'packer/android/dm_pack.c', 'packer/dmsh_xlate_android/**', 'packer/dmsh_xlate/**', 'packer/vk_android_spv_native/**', 'packer/rwspin_native/**', 'packer/cra_unscramble.c', 'third_party/zstd-zbic/**', 'third_party/ooz/**', 'third_party/ryujinx/**') }}
+
+      - name: Build on-device packer native stage
+        if: steps.pack-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          zsh packer/android/build.sh "${RUNNER_TEMP}/packwork" all
+
+      - name: Build full Peanuts Native APK
+        env:
+          APP_ID: ${{ inputs.app_id || 'peanutsdev' }}
+          APP_LABEL: ${{ inputs.label || 'Peanuts Native dev' }}
+          APP_VERSION: ${{ inputs.version || '0.2.3-dev' }}
+        run: |
+          set -euo pipefail
+          cd app
+          chmod +x gradlew
+          ./gradlew apk             -PnxApp=peanuts             -PnxAppId="$APP_ID"             -PnxLabel="$APP_LABEL"             -PnxVersion="$APP_VERSION"             -PnxPackStage="${RUNNER_TEMP}/packwork/stage"
+          ls -lh out/
+          APK=$(ls out/*.apk | head -1)
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          OUT_NAME="peanuts-native-${APP_VERSION}-${SHORT_SHA}.apk"
+          mkdir -p "$RUNNER_TEMP/dist"
+          cp "$APK" "$RUNNER_TEMP/dist/$OUT_NAME"
+          (cd "$RUNNER_TEMP/dist" && sha256sum "$OUT_NAME" | tee "$OUT_NAME.sha256")
+          echo "OUT_NAME=$OUT_NAME" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$SHORT_SHA" >> "$GITHUB_ENV"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: peanuts-native-${{ inputs.version || '0.2.3-dev' }}-${{ env.SHORT_SHA }}
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+
+      - name: Publish pre-release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: dev-${{ env.SHORT_SHA }}
+        run: |
+          set -euo pipefail
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+          gh release create "$TAG" "${RUNNER_TEMP}/dist/"*             --repo "$GITHUB_REPOSITORY"             --target "$GITHUB_SHA"             --prerelease             --title "Peanuts Native dev (${{ inputs.version || '0.2.3-dev' }} @ ${{ env.SHORT_SHA }})"             --notes "Full Android APK built from upstream igawa6/peanuts-native dev branch (with complete on-device packer, app_id: dev.nxnative.android.${{ inputs.app_id || 'peanutsdev' }})."

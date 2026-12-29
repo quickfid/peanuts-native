@@ -7,4 +7,5 @@
     X("DM_VK_IMG_GPU_ONCE", 3u, 0) \
     X("DM_VK_REUP_SAME", 3u, 0) \
     X("DM_VK_UB_INC", 3u, 0) \
-    X("DM_VK_CHUNK_PASS_DEFER", 4u, 0)
+    X("DM_VK_CHUNK_PASS_DEFER", 4u, 0) \
+    X("DM_VK_PROT_SHADOW", 4u, 0)

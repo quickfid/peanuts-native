@@ -57,7 +57,7 @@ public final class GameMenu extends FrameLayout {
         public void value(String v, boolean bad) {
             valueText = v; valueBad = bad;
             for (TextView value : values) {
-                value.setText(v == null ? "" : v);
+                value.setText(v == null ? "" : dev.peanuts.ui.Ru.ts(v));
                 value.setTextColor(bad ? Look.BAD : Look.QUIET);
                 value.setVisibility(v == null || v.isEmpty() ? GONE : VISIBLE);
             }
@@ -382,7 +382,7 @@ public final class GameMenu extends FrameLayout {
 
     /** A line under the rows (a backup that did not finish), null to hide it */
     public void note(String s, boolean bad) {
-        note.setText(s == null ? "" : s);
+        note.setText(s == null ? "" : dev.peanuts.ui.Ru.ts(s));
         note.setTextColor(bad ? Look.BAD : Look.TAN);
         note.setVisibility(s == null ? GONE : VISIBLE);
     }
@@ -411,6 +411,7 @@ public final class GameMenu extends FrameLayout {
         note(null, false);
         time.setText(played());
         paint();
+        dev.peanuts.ui.Ru.apply(sheet);
         scroll.scrollTo(0, 0);
         setVisibility(VISIBLE);
         if (withPad) post(() -> { if (open) requestFocusFromTouch(); });

@@ -1371,7 +1371,7 @@ public final class GamePage {
         GameAreas.Area ar = GameAreas.area(areaKey);
         TextView v = value(row);
         android.widget.Switch sw = toggle(row);
-        String icon = GameAreas.icon(GameAreas.place(title, null, tileText(row)), title, v == null ? null : v.getText(), sw == null ? null : sw.isChecked());
+        String icon = GameAreas.icon(GameAreas.place(title, null, tileText(row)), title, v == null ? null : Ru.orig(v), sw == null ? null : sw.isChecked());
         String help = GameHelp.of(title);
         BottomScreen.Explain e = start(row, icon != null ? icon : ar != null ? ar.icon : "game", title, (ar != null ? ar.label + ", " : "") + f.name, help != null ? help : "");
         if (sw != null) {

@@ -229,7 +229,7 @@ public final class Themes {
             @Override public void onActivityPreCreated(Activity a, Bundle saved) { apply(a, a.getTheme(), banana != 0 && themeOf(a) == banana); }
             @Override public void onActivityCreated(Activity a, Bundle saved) {}
             @Override public void onActivityStarted(Activity a) {}
-            @Override public void onActivityResumed(Activity a) { resumed = new java.lang.ref.WeakReference<>(banana != 0 && themeOf(a) == banana ? a : null); }
+            @Override public void onActivityResumed(Activity a) { resumed = new java.lang.ref.WeakReference<>(banana != 0 && themeOf(a) == banana ? a : null); Ru.attach(a); }
             @Override public void onActivityPaused(Activity a) { if (resumed.get() == a) resumed = new java.lang.ref.WeakReference<>(null); Toasts.paused(a); }
             @Override public void onActivityStopped(Activity a) {}
             @Override public void onActivitySaveInstanceState(Activity a, Bundle out) {}

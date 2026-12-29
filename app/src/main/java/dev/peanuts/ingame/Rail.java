@@ -343,7 +343,7 @@ public final class Rail {
         buttons();
         gameRows.scrollTo(0, 0);
         head.setVisibility(View.GONE);   // Game's own header (the cover, the name) is the top, as in the game menu: its first row goes back to the game
-        title.setText("Game");
+        title.setText(dev.peanuts.ui.Ru.ts("Game"));
         paintIcons();
         if (!focused()) focusable(false);
         moveBlock(gameItem, placed);
@@ -431,7 +431,7 @@ public final class Rail {
         paintIcons();
         for (int i = 0; i < items.size(); i++) items.get(i).setSelected(i == tab);
         if (!focused()) focusable(false);
-        title.setText(titleOf(tab >= 0 && tab < names.length ? names[tab] : ""));
+        title.setText(dev.peanuts.ui.Ru.ts(titleOf(tab >= 0 && tab < names.length ? names[tab] : "")));
         if (tab >= 0 && tab < items.size()) moveBlock(items.get(tab), placed);
     }
 

@@ -38,7 +38,7 @@ public final class Cards {
         group.setTag(TAG);
         if (name != null) {
             TextView h = new TextView(c);
-            h.setText(name);
+            h.setText(dev.peanuts.ui.Ru.ts(name));
             h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12 * text);
             h.setTypeface(Typeface.DEFAULT_BOLD);
             h.setAllCaps(true);
@@ -59,7 +59,7 @@ public final class Cards {
     private Row row(int id, String icon, CharSequence name, String line) {
         Row r = new Row(c, icon, name, text, rowPx);
         r.setId(id != 0 ? id : 0x500000 | name.toString().hashCode() & 0xFFFFF);   // a rebuilt tab gives the focus back by it
-        r.help = line == null ? "" : line;
+        r.help = line == null ? "" : dev.peanuts.ui.Ru.ts(line);
         r.told = x -> help.accept(x.help);
         card.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return r;
@@ -88,7 +88,7 @@ public final class Cards {
     /** Text in the card, as far in as the rows' names */
     public TextView note(CharSequence s) {
         TextView t = new TextView(c);
-        t.setText(s);
+        t.setText(dev.peanuts.ui.Ru.t(s));
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12 * text);
         t.setTextColor(Look.QUIET);
         t.setLineSpacing(0, 1.15f);

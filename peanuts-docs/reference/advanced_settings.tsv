@@ -436,6 +436,7 @@ DM_VK_INSTANCE	advanced	Performance	Instanced draws		toggle			game		Game setting
 DM_VK_IR3_NOPREAMBLE	developer	Graphics			text			both						
 DM_VK_JOIN_AHEAD_PCT	developer	Performance			text			both						
 DM_VK_LC_GLOBAL	developer	Graphics			text			both						
+DM_VK_LEGACY_GATES	developer	Graphics			text			both						
 DM_VK_LOG_FROM	developer	Diagnostics			text			both						
 DM_VK_LOG_LINES	developer	Diagnostics			text			both						
 DM_VK_LRZ_TOUCH	developer	Graphics			text			both						

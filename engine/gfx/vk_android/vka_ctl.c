@@ -37,6 +37,9 @@ __attribute__((visibility("default"))) int nxhost_env_str(const char *key, char 
 const char *vka_env_str_slow(vka_ctlenv_strc *c, uint32_t gen, const char *key) { return vka_ctlenv_str(c, gen, &g_sw, key); }   // VKA_ENV_STR (vka.h)
 // An unset switch's default: a default gate's old one for a game below the gate's epoch (vka_dgate.h), with one [gate] line for the switch in the run; else the call site's
 static double gate_default(const char *key, double def) {
+    // Enable all modern defaults out of the box across every game baseline; set DM_VK_LEGACY_GATES=1 to restore legacy per-baseline old defaults.
+    const char *lg = getenv("DM_VK_LEGACY_GATES");
+    if (!lg || !atoi(lg)) return def;
     const vka_dgate *gt = vka_dgate_of(vka_dgates, VKA_NDGATES, key, DM_GAME_BASELINE);
     if (!gt) return def;
     static _Atomic unsigned char said[VKA_NDGATES + 1];

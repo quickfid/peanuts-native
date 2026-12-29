@@ -541,6 +541,7 @@ DM_VK_READBACK_LOG	developer	Diagnostics			text			both
 DM_VK_RED_REPEAT	developer	Graphics			text			both						
 DM_VK_RELEASE_PART	developer	Graphics			text			both						
 DM_VK_REMAP_SPV	internal	Diagnostics			text			both						test harness
+DM_VK_REPLAY_MID	developer	Performance			text			both						
 DM_VK_REPLAY_NICE	developer	Graphics			text			both						
 DM_VK_REUP_LOG	developer	Diagnostics			text			both						
 DM_VK_REUP_SAME	developer	Graphics			text			both						

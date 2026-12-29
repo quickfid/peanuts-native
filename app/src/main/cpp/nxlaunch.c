@@ -709,9 +709,24 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_pinThreads(JNIEnv *env, jclas
         fprintf(stderr, "[nxlaunch] thread placement: the replay thread on %d core(s) at %ld MHz, the encoder and the game on %d%s\n",
                 CPU_COUNT(&fast), top / 1000, CPU_COUNT(&mid), CPU_EQUAL(&mid, &fast) ? " (the same: no middle cluster)" : "");
     }
+    // DM_VK_REPLAY_MID (default 0): 0 = fast/prime cores only; 1 = mid + fast cores; 2 = mid cores only (lower power/heat in 30 fps games)
+    const char *rm_env = getenv("DM_VK_REPLAY_MID");
+    int replay_mid = rm_env ? atoi(rm_env) : 0;
     // With two fast cores, give replay and guest main one each. Leave the other guest threads on the middle cores.
     cpu_set_t replay = fast, main_core = fast;
-    int isolate = separateMain && CPU_COUNT(&fast) == 2 && !CPU_EQUAL(&fast, &mid);
+    int isolate = !replay_mid && separateMain && CPU_COUNT(&fast) == 2 && !CPU_EQUAL(&fast, &mid);
+    if (replay_mid == 1 && !CPU_EQUAL(&fast, &mid)) {
+        for (int c = 0; c < CPU_SETSIZE; ++c) if (CPU_ISSET(c, &mid)) CPU_SET(c, &replay);
+    } else if (replay_mid >= 2 && !CPU_EQUAL(&fast, &mid)) {
+        replay = mid;
+    }
+    static int last_rm = -1;
+    if (replay_mid != last_rm) {
+        last_rm = replay_mid;
+        if (replay_mid > 0)
+            fprintf(stderr, "[nxlaunch] thread placement: DM_VK_REPLAY_MID=%d (vk-replay on %s)\n",
+                    replay_mid, replay_mid == 1 ? "mid+fast cores" : "mid cores only");
+    }
     if (isolate) {
         for (int c = 0; c < CPU_SETSIZE; ++c) {
             if (!CPU_ISSET(c, &fast)) continue;

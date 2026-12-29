@@ -338,6 +338,7 @@ final class SidePanel extends FrameLayout {
         look(box, PanelLook.textScale(Prefs.panelText(act)), PanelLook.rowPx(size, dp));
         dev.peanuts.ui.PanelPolish.apply(box);   // the panel's segmented choices, headings, notes and buttons
         InGamePanel.laid(this, box, tab);   // what moved to the game menu (Pause, Stop, Back to the game, Button mapping); a new tab fades in
+        dev.peanuts.ui.Ru.apply(sheet);
     }
     private static void look(View v, float text, int row) {
         if (dev.peanuts.ingame.Cards.TAG.equals(v.getTag())) return;   // made at this size

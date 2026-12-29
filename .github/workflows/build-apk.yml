@@ -87,13 +87,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/packwork/stage
-          key: packstage-v1-${{ hashFiles('packer/android/build.sh', 'packer/android/dm_pack.c', 'packer/dmsh_xlate_android/**', 'packer/dmsh_xlate/**', 'packer/vk_android_spv_native/**', 'packer/rwspin_native/**', 'packer/cra_unscramble.c', 'third_party/zstd-zbic/**', 'third_party/ooz/**', 'third_party/ryujinx/**') }}
+          key: packstage-v2-${{ hashFiles('scripts/ondevice-stage.sh', 'engine/peanuts/pack_worker/**', 'packer/android/build.sh', 'packer/android/dm_pack.c', 'packer/dmsh_xlate_android/**', 'packer/dmsh_xlate/**', 'packer/vk_android_spv_native/**', 'packer/rwspin_native/**', 'packer/cra_unscramble.c', 'third_party/zstd-zbic/**', 'third_party/ooz/**', 'third_party/ryujinx/**') }}
 
-      - name: Build on-device packer native stage
+      - name: Build on-device packer native stage (official Linux wrapper)
         if: steps.pack-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          zsh packer/android/build.sh "${RUNNER_TEMP}/packwork" all
+          zsh scripts/ondevice-stage.sh "${RUNNER_TEMP}/packwork" all
 
       - name: Build full Peanuts Native APK
         env:

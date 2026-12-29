@@ -69,13 +69,12 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
 
-      - name: Prepare Rust toolchain (from crates/rust-toolchain.toml)
+      - name: Prepare Rust toolchain (repo root + crates/rust-toolchain.toml)
         run: |
-          cd crates
-          rustup show
           rustup target add aarch64-linux-android
           rustc --version
           cargo --version
+          (cd crates && rustup show && rustup target add aarch64-linux-android)
 
       - name: Cache Cargo registry and build artifacts
         uses: actions/cache@v4

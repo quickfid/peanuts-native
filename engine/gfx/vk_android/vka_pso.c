@@ -2273,7 +2273,9 @@ static int prog_parts(const lrec *lr) {
     memcpy(k.tex_u, lr->tex_u, sizeof k.tex_u); memcpy(k.tex_s, lr->tex_s, sizeof k.tex_s);
     if (k.fs_variant >= VKA_FS_RETYPE) return 0;   // (retyped by the targets' formats: not a state kept here)
     pstate *P = malloc(sizeof *P); int ok = 0;
+    vka_shader_hold(sh, 1);   // from here no drop (pp_drop_modules) takes the modules pstate_fill hands to the driver
     if (P && pstate_fill(P, sh, &lay, &k)) ok = gpl_link(P, &k, GPL_SHADERS) != VK_NULL_HANDLE;
+    vka_shader_hold(sh, 0);
     free(P);
     return ok;
 }
@@ -2383,6 +2385,12 @@ static void pp_gate_setup(int nt) {
     atomic_store(&g_pp_gate_on, V.driver_id == VK_DRIVER_ID_MESA_TURNIP && nt > 1);
     atomic_store(&g_pp_heavy, 0);
 }
+enum { PP_MODS_MB = 256 };
+static size_t pp_drop_modules(const _Atomic int *skip) {
+    if (!vka_pwq_wait_quiesced(&g_pw_quiesce, skip)) return 0;
+    pthread_mutex_lock(&g_mu); int kept = g_lib[L_PRE].n || g_lib[L_FS].n || g_lib[L_PREFS].n; pthread_mutex_unlock(&g_mu);
+    return kept ? 0 : vka_shader_drop_modules();
+}
 static void pp_prepare(void) {
     if (!VKA_ENV("DM_VK_PSO_PREP", 1) || getenv("DM_GLSLC_CAPTURE") || !vka_init()) return;
     pc_open();
@@ -2404,8 +2412,10 @@ static void pp_prepare(void) {
     // Play anyway (g_pp_skip): a thread ends once the program it is at is made, and the step waits for that: a single large shader takes 40 s of it in Super
     // Mario Odyssey. Leaving that thread to finish beside the game's start was tried (2026-11-20): the game crashed in its own code in one of two starts
     if (!up) { vka_pwq_resume(&g_pw_quiesce); VRED_ONCE("preparing shaders: no thread could be started: nothing prepared"); return; }   // (nothing is marked made)
+    static const _Atomic int nowait = 1; size_t dropped = 0;
     while (up) {
         usleep(200000);
+        if (vka_shader_module_bytes() > (size_t)PP_MODS_MB << 20) dropped += pp_drop_modules(&nowait);
         uint32_t low = atomic_load(&g_pp_next); int live = 0;
         if (low > g_pp_total) low = g_pp_total;
         for (int i = 0; i < nt; i++) { uint32_t c = atomic_load(&g_pp_cur[i]); if (c != UINT32_MAX) { live = 1; if (c < low) low = c; } }
@@ -2441,9 +2451,7 @@ static void pp_prepare(void) {
     pthread_mutex_lock(&g_save_mu); pcl_save(1); pthread_mutex_unlock(&g_save_mu);
     // pause detached vk-prewarm workers during pp_prepare and wait only for any already-in-flight build
     // (at most one key on 1-slot Turnip, typically already 0), drop shader modules while quiesced, then resume prewarm
-    int quiesced = vka_pwq_wait_quiesced(&g_pw_quiesce, &g_pp_skip);
-    pthread_mutex_lock(&g_mu); int kept = g_lib[L_PRE].n || g_lib[L_FS].n || g_lib[L_PREFS].n; pthread_mutex_unlock(&g_mu);
-    size_t dropped = (kept || !quiesced) ? 0 : vka_shader_drop_modules();
+    dropped += pp_drop_modules(&g_pp_skip);
     vka_pwq_resume(&g_pw_quiesce);
     VLOG("preparing shaders: done, %u programs in %.1f s (%llu with their shader parts made, %llu of them in under 3 ms: found in the cache; %llu without: a shader the library lacks or the driver refused; %.0f ms of compiles over %d threads); "
          "%zu shader modules made for it dropped", made_to, (now_ns() - t0) / 1e9, (unsigned long long)atomic_load(&g_pp_made), (unsigned long long)atomic_load(&g_pp_quick), (unsigned long long)atomic_load(&g_pp_none),

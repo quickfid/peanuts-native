@@ -548,7 +548,7 @@ public final class SettingsPage {
         if (r.getChildCount() < 2 || !(r.getChildAt(0) instanceof TextView || r.getChildAt(0) instanceof dev.peanuts.controllers.PadView) || !(r.getChildAt(1) instanceof LinearLayout)) return null;
         LinearLayout col = (LinearLayout) r.getChildAt(1);
         if (col.getOrientation() != LinearLayout.VERTICAL || col.getChildCount() == 0 || !(col.getChildAt(0) instanceof TextView)) return null;
-        return String.valueOf(((TextView) col.getChildAt(0)).getText()).trim();
+        return String.valueOf(Ru.orig((TextView) col.getChildAt(0))).trim();
     }
 
     /**
@@ -585,7 +585,7 @@ public final class SettingsPage {
         if (x == null) return null;
         TextView v = value(row);
         android.widget.Switch sw = toggle(row);
-        String i = SettingsSections.icon(x.place, x.title, v != null ? v.getText() : null, sw != null ? sw.isChecked() : null);
+        String i = SettingsSections.icon(x.place, x.title, v != null ? Ru.orig(v) : null, sw != null ? sw.isChecked() : null);
         return i != null ? i : icon(x.place.section);
     }
 
@@ -728,7 +728,7 @@ public final class SettingsPage {
         ScrollView sv = (ScrollView) pane.getParent();
         for (int i = 0; i < page.getChildCount(); i++) {
             View v = page.getChildAt(i);
-            if (v instanceof TextView && v.isAccessibilityHeading() && group.equalsIgnoreCase(String.valueOf(((TextView) v).getText()).trim())) {
+            if (v instanceof TextView && v.isAccessibilityHeading() && group.equalsIgnoreCase(String.valueOf(Ru.orig((TextView) v)).trim())) {
                 sv.post(() -> {
                     android.graphics.Rect r = new android.graphics.Rect(0, 0, v.getWidth(), v.getHeight());
                     sv.offsetDescendantRectToMyCoords(v, r);
@@ -1202,7 +1202,7 @@ public final class SettingsPage {
     private static void results(Activity a, android.app.AlertDialog d, Sheet.Body out, String query) {
         out.removeAllViews();
         if (SettingsSearch.words(query).length == 0) {
-            out.note("A row's name, a word of what it does or its value. Advanced's switches are found too.");
+            out.note(Ru.ts("A row's name, a word of what it does or its value. Advanced's switches are found too."));
             return;
         }
         List<View> rows = new ArrayList<>();
@@ -1215,9 +1215,13 @@ public final class SettingsPage {
             for (View r : found) {
                 Explained x = places.get(r);
                 TextView v = value(r);
+                String grp = SettingsSections.MORE.equals(x.place.group) ? null : x.place.group;
+                CharSequence valOrig = v == null ? null : Ru.orig(v);
+                String base = SettingsSearch.text(x.title, s.label, grp, valOrig);
+                String ruExtra = Ru.ts(x.title) + " " + Ru.ts(s.label) + " " + (grp == null ? "" : Ru.ts(grp)) + " " + (v == null ? "" : v.getText());
                 rows.add(r);
-                titles.add(x.title);
-                texts.add(SettingsSearch.text(x.title, s.label, SettingsSections.MORE.equals(x.place.group) ? null : x.place.group, v == null ? null : v.getText()));
+                titles.add(Ru.ts(x.title));
+                texts.add(base + " " + ruExtra);
             }
         }
         List<Integer> hits = SettingsSearch.find(titles, texts, query);
@@ -1227,7 +1231,7 @@ public final class SettingsPage {
             for (int i : hits) {
                 View row = rows.get(i);
                 Explained x = places.get(row);
-                String where = SettingsSections.MORE.equals(x.place.group) ? x.place.section.label : x.place.section.label + ", " + x.place.group;
+                String where = SettingsSections.MORE.equals(x.place.group) ? Ru.ts(x.place.section.label) : Ru.ts(x.place.section.label) + ", " + Ru.ts(x.place.group);
                 PUi.Setting r = new PUi.Setting(a, "", x.title, v -> { d.dismiss(); jump(row); }).value(where).chevron(a);
                 likeUpstream(r.view);
                 tileIcon(r.view, iconNow(row));
@@ -1255,6 +1259,7 @@ public final class SettingsPage {
             }
         }
         if (hits.isEmpty() && adv.isEmpty()) out.note("Nothing matches. Try another word, or a word of what the setting does.");
+        Ru.apply(out);
     }
 
     /** A row found by the search: its section shows, scrolled to the row, the focus on it (a controller) or a calm highlight (touch), and it is explained */

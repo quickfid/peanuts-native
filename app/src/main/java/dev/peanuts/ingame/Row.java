@@ -72,7 +72,7 @@ public final class Row extends LinearLayout {
         LinearLayout words = new LinearLayout(c);
         words.setOrientation(VERTICAL);
         label = say(14, Look.TEXT);
-        label.setText(name);
+        label.setText(dev.peanuts.ui.Ru.t(name));
         label.setLineSpacing(0, 1.05f);
         sub = say(12, Look.TAN);
         sub.setVisibility(GONE);
@@ -113,10 +113,11 @@ public final class Row extends LinearLayout {
     /** width: the row's (px). The choice stands beside the name, or on a line of its own where the name's longest word has no room there */
     Row choice(String[] names, int at, int width, IntConsumer set) {
         kind = CHOICE;
-        this.names = names;
+        String[] tr = dev.peanuts.ui.Ru.tas(names);
+        this.names = tr;
         this.at = at;
         int in = width - getPaddingLeft() - getPaddingRight();
-        seg = new Bars.Seg(c, names, at, text, (in - Look.dp(c, 6)) / (float) names.length, this::take);
+        seg = new Bars.Seg(c, tr, at, text, (in - Look.dp(c, 6)) / (float) tr.length, this::take);
         float word = 0;
         for (String w : label.getText().toString().split(" ")) word = Math.max(word, label.getPaint().measureText(w));
         if (seg.room() + word <= in - Look.dp(c, 31 + 8 + 2)) end(seg, 8);
@@ -133,14 +134,15 @@ public final class Row extends LinearLayout {
     /** names: a notch for each (what stands under it), null: a plain slider over 0..steps; words: the value at a place, at the row's end */
     Row slider(String[] names, int steps, int at, java.util.function.IntFunction<String> words, IntConsumer set) {
         kind = SLIDER;
-        this.names = names;
+        String[] tr = dev.peanuts.ui.Ru.tas(names);
+        this.names = tr;
         this.at = at;
-        this.words = words;
+        this.words = i -> dev.peanuts.ui.Ru.ts(words.apply(i));
         end(value, 8);
-        value.setText(words.apply(at));
-        notch = new Bars.Notch(c, names, steps, at, text, this::take);
+        value.setText(this.words.apply(at));
+        notch = new Bars.Notch(c, tr, steps, at, text, this::take);
         addView(notch, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        setPadding(getPaddingLeft(), getPaddingTop(), getPaddingRight(), Look.dp(c, names == null ? 4 : 8));
+        setPadding(getPaddingLeft(), getPaddingTop(), getPaddingRight(), Look.dp(c, tr == null ? 4 : 8));
         changed = set;
         return this;
     }
@@ -150,7 +152,7 @@ public final class Row extends LinearLayout {
         open = run;
         value.setMaxWidth(Look.dp(c, 150));
         end(value, 8);
-        value.setText(now);
+        value.setText(dev.peanuts.ui.Ru.ts(now));
         ImageView go = new ImageView(c);
         Drawable d = c.getDrawable(dev.peanuts.app.R.drawable.ic_chevron);
         if (d != null) { d = d.mutate(); d.setTint(Look.QUIET); go.setImageDrawable(d); }
@@ -167,14 +169,14 @@ public final class Row extends LinearLayout {
     // ---- What a tab changes while it shows
 
     /** A line under the name ("From the next start"), null: none */
-    public Row sub(CharSequence s) { sub.setText(s); sub.setVisibility(s == null || s.length() == 0 ? GONE : VISIBLE); return this; }
+    public Row sub(CharSequence s) { CharSequence tr = dev.peanuts.ui.Ru.t(s); sub.setText(tr); sub.setVisibility(tr == null || tr.length() == 0 ? GONE : VISIBLE); return this; }
     /** What A or a tap does on a row that opens or does something */
     public Row act(Runnable run) { open = run; return this; }
     /** Whether the row leads somewhere (its arrow); a row that does something here has none */
     public Row leads(boolean on) { if (arrow != null) arrow.setVisibility(on ? VISIBLE : GONE); return this; }
-    public Row name(CharSequence s) { label.setText(s); return this; }
-    public Row value(CharSequence s) { value.setText(s); return this; }
-    public Row help(String s) { help = s; if (told != null && isFocused()) told.accept(this); return this; }
+    public Row name(CharSequence s) { label.setText(dev.peanuts.ui.Ru.t(s)); return this; }
+    public Row value(CharSequence s) { value.setText(dev.peanuts.ui.Ru.t(s)); return this; }
+    public Row help(String s) { help = dev.peanuts.ui.Ru.ts(s); if (told != null && isFocused()) told.accept(this); return this; }
     /** Shows this place without telling the setting */
     public Row at(int i) {
         at = i;

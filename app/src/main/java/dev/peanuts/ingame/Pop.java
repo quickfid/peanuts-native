@@ -54,6 +54,7 @@ public final class Pop {
         window(a, d, before);
         d.show();
         Window w = d.getWindow();
+        if (w != null) dev.peanuts.ui.Ru.apply(w.getDecorView());
         noBars(w);
         View in = s.scrolling();
         if (in != null) Look.soft(in);
@@ -69,6 +70,7 @@ public final class Pop {
         boolean pad = padUsed(a);
         android.app.Dialog d = new android.app.Dialog(a, dev.peanuts.app.R.style.Theme_Peanuts_Dialog_Game);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dev.peanuts.ui.Ru.apply(content);
         d.setContentView(content);
         window(a, d, null);
         Window w = d.getWindow();

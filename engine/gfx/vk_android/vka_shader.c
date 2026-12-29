@@ -692,7 +692,7 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
     if (w && e && e->stage <= DMSH_VK_STAGE_GS && V.props.limits.maxCombinedClipAndCullDistances == 8)
         *nb = vka_spv_trim_cull(w, *nb / 4) * 4;
     // at 1x even alpha-tested draws use the unscaled render_scale[] in g_support.
-    if (w && e && e->stage == DMSH_VK_STAGE_FS && !vka_rs_on() && VKA_ENV("DM_VK_NATIVE_ONE", 0)) {
+    if (w && e && e->stage == DMSH_VK_STAGE_FS && !vka_rs_on() && VKA_ENV("DM_VK_NATIVE_ONE", 1)) {
         const dmsh_vk_bind *b = vka_shlib_binds(L, e);
         for (unsigned i = 0; i < e->bind_count; i++) if (b[i].set == DMSH_VK_SET_DRAW && b[i].kind == DMSH_VK_KIND_SUPPORT) {
             int n = vkrs_fold_one(w, *nb / 4, b[i].binding);

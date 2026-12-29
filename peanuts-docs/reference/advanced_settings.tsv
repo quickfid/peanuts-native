@@ -327,6 +327,7 @@ DM_VK_BISECT	developer	Diagnostics			text			both
 DM_VK_BLEND_COPY	developer	Graphics			text			both						
 DM_VK_CHUNK	developer	Graphics			text			both						
 DM_VK_CHUNK_PASS	developer	Graphics			text			both						
+DM_VK_CHUNK_PASS_DEFER	developer	Performance			text			both						
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes				
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
 DM_VK_COMPILE_TRACE	developer	Diagnostics			text			both						
@@ -363,6 +364,7 @@ DM_VK_DYN_FILTER	developer	Diagnostics			text		On; 0 (off) with Qualcomm's drive
 DM_VK_EAGER_TEX	developer	Diagnostics			text			both						
 DM_VK_ENC	developer	Graphics			text			both						
 DM_VK_ENC_BATCH	developer	Graphics			text			both						
+DM_VK_ENC_CSPIN	developer	Performance			text			both						
 DM_VK_ENC_SPIN	developer	Performance			text			both						
 DM_VK_ENC_TAIL	developer	Graphics			text			both						
 DM_VK_EVENT_GATE	developer	Graphics			text			both						
@@ -432,6 +434,7 @@ DM_VK_IMG_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_IMG_UPGRADE	developer	Memory			text			both						
 DM_VK_INSTANCE	advanced	Performance	Instanced draws		toggle			game		Game settings > Instanced draws				
 DM_VK_IR3_NOPREAMBLE	developer	Graphics			text			both						
+DM_VK_JOIN_AHEAD_PCT	developer	Performance			text			both						
 DM_VK_LC_GLOBAL	developer	Graphics			text			both						
 DM_VK_LOG_FROM	developer	Diagnostics			text			both						
 DM_VK_LOG_LINES	developer	Diagnostics			text			both						
@@ -458,6 +461,7 @@ DM_VK_NANSCAN_DUMP	developer	Diagnostics			text			both
 DM_VK_NANSCAN_FS	developer	Diagnostics			text			both						
 DM_VK_NANSCAN_SERIAL	developer	Diagnostics			text			both						
 DM_VK_NANSCAN_STEP	developer	Diagnostics			text			both						
+DM_VK_NATIVE_ONE	developer	Performance			text			both						
 DM_VK_NDSR	developer	Graphics			text			both						
 DM_VK_NDSR_INPUT	developer	Graphics			text			both						
 DM_VK_NDSR_SHARP	developer	Graphics			text			both						
@@ -486,6 +490,7 @@ DM_VK_PLACED	developer	Diagnostics			text			both
 DM_VK_PLACE_JOIN_MB	developer	Diagnostics			text			both						
 DM_VK_PLACE_PART_MB	developer	Diagnostics			text			both						
 DM_VK_PLACE_SHADER_POOLS	developer	Memory			text			both						
+DM_VK_PLACE_WHOLE_PCT	developer	Performance			text			both						
 DM_VK_POOL_FB	developer	Memory			text			both						
 DM_VK_POOL_SLOT_BIND	developer	Diagnostics			text			both						
 DM_VK_PREFAULT	developer	Diagnostics			text			both						
@@ -507,6 +512,7 @@ DM_VK_PREWARM_MEM_MB	developer	Memory			text			both
 DM_VK_PREWARM_SEED	developer	Graphics			text			both						
 DM_VK_PREWARM_WHY	developer	Diagnostics			text			both						
 DM_VK_PROF	developer	Diagnostics			text			both						
+DM_VK_PROT_SHADOW	developer	Performance			text			both						
 DM_VK_PRUNE_MS	developer	Graphics			text			both						
 DM_VK_PSO_ASYNC	advanced	Performance	Background pipelines		toggle			game		Game settings > Background pipelines				
 DM_VK_PSO_LINK_NOW	developer	Performance			text			both						
@@ -584,6 +590,7 @@ DM_VK_TEX_FOLLOW	developer	Graphics			text		1: on for every game; 0 the profile 
 DM_VK_TEX_LINGER	developer	Graphics			text			both						
 DM_VK_TEX_LINGER_FRESH	developer	Graphics			text			both						
 DM_VK_TEX_MEMO	developer	Memory			text			both						
+DM_VK_TEX_ONCE	developer	Performance			text			both						
 DM_VK_TEX_PEEK	developer	Diagnostics			text			both						
 DM_VK_TEX_SOFT	advanced	Memory	Soft textures	the game runs out of memory; large textures lose their finest level and look a little softer	toggle	Off=0;On=1	The game's profile decides	game	Textures look slightly softer. Not measured on every game.				lmk-kill;killed;out of memory	
 DM_VK_TEX_SOFT_LEVELS	advanced	Memory	Soft texture levels	the game still runs out of memory with Soft textures on (more levels save more, textures get softer)	choice	1 level=1;2 levels=2;3 levels=3	1 level	game	Textures look softer with more levels.					

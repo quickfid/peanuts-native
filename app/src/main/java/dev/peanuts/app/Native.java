@@ -215,6 +215,8 @@ final class Native {
     static native int resScaleSet(int quarters);
     /** The running game's current/requested resolution scale in quarters, 0 when unavailable */
     static native int resScaleGet();
+    /** Master game audio volume while the game runs (hle_audio.c dm_audio_volume_set): 0 (mute) to 100 (full) */
+    static native void audioVolumeSet(int pct);
     /** Whether the running game has dispatched a neural upscaler network that the Upscaler can replace (vka_ndsr.c nxhost_ndsr_status): 1 yes, 0 not yet, -1 this host cannot say */
     static native int ndsrStatus();
     /** The skipped-work warning (vka_exec.c nxhost_skip_status): "<percent> <causes>" once the replay skipped a large share of the game's draws for causes of the GPU driver, "" before or when it is off; SkipNotice reads it */

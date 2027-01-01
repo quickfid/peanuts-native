@@ -64,7 +64,7 @@ final class SidePanel extends FrameLayout {
 
     // The ids of the rows a rebuild gives the focus back to (restyle)
     private static final int ID_SIZE = 5000, ID_TEXT = 5001, ID_LAYOUT = 5002, ID_RATE = 5010, ID_OWN = 5011, ID_CONSOLE = 5012, ID_RES = 5013, ID_RES_PRESET = 5014, ID_UP = 5015, ID_SHARP = 5016,
-            ID_DRS = 5017, ID_FG = 5018, ID_FG_TARGET = 5019, ID_OVERLAY = 5020, ID_LINES = 5021, ID_LOOK = 5022, ID_FIT = 5023, ID_PICTURE = 5024, ID_PLACE = 5025, ID_CRT = 5026, ID_RES_SCALE = 5027,
+            ID_DRS = 5017, ID_FG = 5018, ID_FG_TARGET = 5019, ID_OVERLAY = 5020, ID_LINES = 5021, ID_LOOK = 5022, ID_FIT = 5023, ID_PICTURE = 5024, ID_PLACE = 5025, ID_CRT = 5026, ID_RES_SCALE = 5027, ID_VOL = 5028,
             ID_MAP = 5030, ID_ONE = 5031, ID_TOUCH = 5032, ID_OPT_GROUP = 6000 /* 16 at most */, ID_OPT = 6300 /* the restart options by place (6300-6399) */;
 
     SidePanel(Activity a, Rows rows) {
@@ -892,6 +892,8 @@ final class SidePanel extends FrameLayout {
         k.toggle(0, "sound", "Menu sounds", "Soft sounds on each step and choice.", dev.peanuts.ui.MenuFeel.sounds(act), on -> { dev.peanuts.ui.MenuFeel.sounds(act, on); if (on) dev.peanuts.ui.MenuFeel.select(box); });
         k.toggle(0, "motion", "Reduced motion", "Only gentle fades. The same setting as in the app.", dev.peanuts.PeanutsPrefs.motionReduced(act), on -> dev.peanuts.PeanutsPrefs.motionReducedInGame(act, on));
         k.section("This game");
+        k.notches(ID_VOL, "sound", "Game volume", "The game's own output volume (Mute to 100%), without changing Android's media volume.", Prefs.AUDIO_VOL_NAMES, Prefs.audioVolumeStep(act),
+                i -> Prefs.AUDIO_VOL_NAMES[i], i -> { Prefs.audioVolume(act, i * 10); Native.audioVolumeSet(i * 10); });
         k.toggle(0, "pause", "Start paused", "The game waits when you come back from another app.", Prefs.pauseOnReturn(act, game()), on -> Prefs.pauseOnReturn(act, game(), on));
         if (!ModsPanel.shows()) cheatRows(k);   // the cheat switches are in the Cheats tab when it shows
         k.credit("Menu by davdxpx");

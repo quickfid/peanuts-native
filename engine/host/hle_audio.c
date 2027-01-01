@@ -159,6 +159,26 @@ static void pull_device(aout *a, uint8_t *dst, uint64_t bytes) { pull_device_x(a
 
 static _Atomic uint64_t g_render_calls;   // Cumulative sound card callbacks (lifecycle verification: must keep growing after resume)
 uint64_t dm_audio_render_calls(void) { return atomic_load_explicit(&g_render_calls, memory_order_relaxed); }
+static _Atomic int g_audio_vol = -1;
+__attribute__((visibility("default"))) void dm_audio_volume_set(int pct) {
+    if (pct < 0) pct = 0; else if (pct > 100) pct = 100;
+    atomic_store_explicit(&g_audio_vol, pct, memory_order_relaxed);
+}
+static void audio_apply_vol(void *data, size_t bytes) {
+    int v = atomic_load_explicit(&g_audio_vol, memory_order_relaxed);
+    if (v < 0) {
+        const char *e = getenv("DM_AUDIO_VOLUME");
+        v = (e && *e) ? atoi(e) : 100;
+        if (v < 0) v = 0; else if (v > 100) v = 100;
+        atomic_store_explicit(&g_audio_vol, v, memory_order_relaxed);
+    }
+    if (v == 0) { memset(data, 0, bytes); return; }
+    if (v < 100) {
+        int32_t scale = (v * 32768 + 50) / 100;
+        int16_t *s = (int16_t *)data;
+        for (size_t i = 0, n = bytes / 2; i < n; i++) s[i] = (int16_t)(((int32_t)s[i] * scale) >> 15);
+    }
+}
 // AAudio: one low-latency stream per output, PCM16 at 48 kHz with the output's device channels (a six-channel output is downmixed by pull_device, as on Apple), whose data callback
 // pulls exactly the frames it is asked for, as au_render does. The buffer is two bursts, at least 5 ms (the Mac's request; DM_DBG_AU_FRAMES=N asks N frames). A device that will
 // not open at 48 kHz gets a stream at its own rate and the linear resampler of av_android.h. A stream that is disconnected (headphones out, a Bluetooth route change) stops calling
@@ -238,7 +258,8 @@ static aaudio_data_callback_result_t aa_render(AAudioStream *s, void *ctx, void 
         }
     }
     { static int mute = -1; if (mute < 0) { const char *e = getenv("DM_AUDIO_MUTE"); mute = e && atoi(e); }
-      if (mute) memset(data, 0, (size_t)frames * fb); }
+      if (mute) memset(data, 0, (size_t)frames * fb);
+      else audio_apply_vol(data, (size_t)frames * fb); }
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 static void aa_error(AAudioStream *s, void *ctx, aaudio_result_t err) {

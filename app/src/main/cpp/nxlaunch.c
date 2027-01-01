@@ -826,6 +826,10 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_resScaleSet(JNIEnv *env, jcla
 #pragma weak nxhost_res_scale_get
 int nxhost_res_scale_get(void);
 JNIEXPORT jint JNICALL Java_dev_peanuts_app_Native_resScaleGet(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_res_scale_get ? nxhost_res_scale_get() : 0; }
+// Game output volume, live from the in-game panel (Native.audioVolumeSet): hle_audio.c dm_audio_volume_set
+#pragma weak dm_audio_volume_set
+void dm_audio_volume_set(int pct);
+JNIEXPORT void JNICALL Java_dev_peanuts_app_Native_audioVolumeSet(JNIEnv *env, jclass cls, jint pct) { (void)env; (void)cls; if (dm_audio_volume_set) dm_audio_volume_set((int)pct); }
 // The in-game panel's Upscaler rows (SidePanel, GameUpscaler.shown): whether the running game dispatched a network DM_VK_NDSR can replace; -1 when this host cannot say
 #pragma weak nxhost_ndsr_status
 int nxhost_ndsr_status(void);   // vka_ndsr.c

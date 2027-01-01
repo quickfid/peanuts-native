@@ -283,19 +283,41 @@ static void swap_nomark_end(uintptr_t lo, uintptr_t hi, int exact) {
 }
 // The memory calls of this library: the system call, then the mark (after it, so a snapshot read meanwhile is older than the mark)
 // (A failed MAP_FIXED mmap or MREMAP_FIXED mremap may have unmapped its target already: marked too)
-void *mmap(void *a, size_t n, int prot, int fl, int fd, off_t off) {
+__attribute__((used)) void *mmap(void *a, size_t n, int prot, int fl, int fd, off_t off) {
     long r = syscall(__NR_mmap, a, n, prot, fl, fd, off);
     if (r == -1) { if (fl & MAP_FIXED) prot_mark((uintptr_t)a, n); return MAP_FAILED; }
     prot_mark((uintptr_t)r, n); return (void *)r;
 }
-void *mmap64(void *a, size_t n, int prot, int fl, int fd, off64_t off) { return mmap(a, n, prot, fl, fd, (off_t)off); }
-int munmap(void *a, size_t n) { long r = syscall(__NR_munmap, a, n); prot_mark((uintptr_t)a, n); return (int)r; }
-int mprotect(void *a, size_t n, int prot) { long r = syscall(__NR_mprotect, a, n, prot); prot_mark((uintptr_t)a, n); return (int)r; }
-void *mremap(void *a, size_t n, size_t nn, int fl, ...) {
+__attribute__((used)) void *mmap64(void *a, size_t n, int prot, int fl, int fd, off64_t off) { return mmap(a, n, prot, fl, fd, (off_t)off); }
+__attribute__((used)) int munmap(void *a, size_t n) { long r = syscall(__NR_munmap, a, n); prot_mark((uintptr_t)a, n); return (int)r; }
+__attribute__((used)) int mprotect(void *a, size_t n, int prot) { long r = syscall(__NR_mprotect, a, n, prot); prot_mark((uintptr_t)a, n); return (int)r; }
+__attribute__((used)) void *mremap(void *a, size_t n, size_t nn, int fl, ...) {
     void *to = NULL; if (fl & MREMAP_FIXED) { va_list ap; va_start(ap, fl); to = va_arg(ap, void *); va_end(ap); }
     long r = syscall(__NR_mremap, a, n, nn, fl, to); prot_mark((uintptr_t)a, n);
     if (r == -1) { if (to) prot_mark((uintptr_t)to, nn); return MAP_FAILED; }
     prot_mark((uintptr_t)r, nn); return (void *)r;
+}
+static inline int parse_maps_line(const char *s, unsigned long *a_out, unsigned long *b_out, int *prot_out) {
+    unsigned long a = 0, b = 0;
+    const char *p = s;
+    for (; *p != '-'; p++) {
+        unsigned c = (unsigned char)*p, d = c - '0';
+        if (d > 9u) { d = (c | 32u) - 'a'; if (d > 5u) return 0; d += 10u; }
+        a = (a << 4) | d;
+    }
+    if (p == s) return 0;
+    const char *q = ++p;
+    for (; *p != ' '; p++) {
+        unsigned c = (unsigned char)*p, d = c - '0';
+        if (d > 9u) { d = (c | 32u) - 'a'; if (d > 5u) return 0; d += 10u; }
+        b = (b << 4) | d;
+    }
+    if (p == q) return 0;
+    while (*p == ' ') p++;
+    if (!p[0] || !p[1] || !p[2]) return 0;
+    *a_out = a; *b_out = b;
+    *prot_out = (p[0] == 'r' ? PROT_READ : 0) | (p[1] == 'w' ? PROT_WRITE : 0) | (p[2] == 'x' ? PROT_EXEC : 0);
+    return 1;
 }
 static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max);
 static uint64_t g_maps_lines;   // lines of /proc/self/maps read (placement phases, below)
@@ -321,10 +343,9 @@ static int snap_read(void) {   // the guest block's runs from the text; caller h
     FILE *f = fopen("/proc/self/maps", "re"); if (!f) { atomic_fetch_add(&g_snap_reads, 1); return 0; }
     char ln[512]; int err = 0, ok = 1; g_snap.n = 0;
     while (maps_line(f, ln, sizeof ln, &err)) {
-        unsigned long a, b; char pm[8];
-        if (sscanf(ln, "%lx-%lx %7s", &a, &b, pm) != 3 || b <= g_pg_lo) continue;
+        unsigned long a, b; int p;
+        if (!parse_maps_line(ln, &a, &b, &p) || b <= g_pg_lo) continue;
         if (a >= g_pg_hi) break;
-        int p = (pm[0] == 'r' ? PROT_READ : 0) | (pm[1] == 'w' ? PROT_WRITE : 0) | (pm[2] == 'x' ? PROT_EXEC : 0);
         if (g_snap.n && g_snap.r[g_snap.n - 1].prot == p && g_snap.r[g_snap.n - 1].hi == a) { g_snap.r[g_snap.n - 1].hi = b; continue; }
         if (g_snap.n == g_snap.cap) { int nc = g_snap.cap ? 2 * g_snap.cap : 4096; prun *nr = realloc(g_snap.r, (size_t)nc * sizeof *nr); if (!nr) { ok = 0; break; } g_snap.r = nr; g_snap.cap = nc; }
         g_snap.r[g_snap.n++] = (prun){a, b, p};
@@ -401,11 +422,10 @@ static int prot_runs_text(uintptr_t lo, uintptr_t hi, prun *out, int max) {
     char ln[512]; int n = 0, err = 0; uintptr_t at = lo;
     while (at < hi && maps_line(f, ln, sizeof ln, &err)) {
         g_maps_lines++;
-        unsigned long a, b; char pm[8];
-        if (sscanf(ln, "%lx-%lx %7s", &a, &b, pm) != 3 || b <= at) continue;
+        unsigned long a, b; int p;
+        if (!parse_maps_line(ln, &a, &b, &p) || b <= at) continue;
         if (a >= hi) break;
         if (a > at) { if (n == max) break; out[n++] = (prun){at, a, -1}; at = a; }
-        int p = (pm[0] == 'r' ? PROT_READ : 0) | (pm[1] == 'w' ? PROT_WRITE : 0) | (pm[2] == 'x' ? PROT_EXEC : 0);
         uintptr_t e = b < hi ? b : hi;
         if (n && out[n - 1].prot == p && out[n - 1].hi == at) out[n - 1].hi = e; else { if (n == max) break; out[n++] = (prun){at, e, p}; }
         at = e;

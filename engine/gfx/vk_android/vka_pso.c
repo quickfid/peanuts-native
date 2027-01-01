@@ -1141,19 +1141,43 @@ static void *opt_main(void *a) {
         opt_job *j = g_opt_head; g_opt_head = j->next; if (!g_opt_head) g_opt_tail = &g_opt_head;
         pthread_mutex_unlock(&g_opt_mu);
         vka_pin_little();
+        if (!VKA_ENV("DM_VK_GPL_OPT", 1)) {
+            pthread_mutex_lock(&g_mu); atomic_fetch_sub(&g_opt_waiting, 1); pthread_mutex_unlock(&g_mu);
+            free(j);
+            continue;
+        }
         const vka_shader *pre = j->sh[7] ? j->sh[7] : j->sh[0];
         uint64_t key = pre ? pre->key : (j->sh[1] ? j->sh[1]->key : 0);
         while (atomic_load(&g_as_depth) > 0) { usleep(2000); pause_point(); }   // not while a draw waits for its pipeline (Turnip compiles one at a time)
         int tok = gate_enter(0, gate_heavy(pre, j->sh[1]));   // speculative: its linked pipeline draws meanwhile
         gate_hold(tok, key);
+        uint64_t t0 = now_ns();
         pstate *P = malloc(sizeof *P);
         VkPipeline p = P && pstate_fill(P, j->sh, &j->lay, &j->k) ? full_pipeline(P, j->sh, " in the background") : VK_NULL_HANDLE;
+        uint64_t dt_ms = (now_ns() - t0) / 1000000ull;
         gate_leave(tok);
         pthread_mutex_lock(&g_mu);
         if (p) { __atomic_store_n(&j->g->p, p, __ATOMIC_RELEASE); __atomic_store_n(&j->g->linked, 0, __ATOMIC_RELEASE); g_nopt++; }   // a failure keeps the linked pipeline (logged)
-        atomic_fetch_sub(&g_opt_waiting, 1);
+        uint64_t rem = atomic_fetch_sub(&g_opt_waiting, 1) - 1;
         pthread_mutex_unlock(&g_mu);
         free(P); free(j);
+        if (rem > 0) {
+            int pace = VKA_ENV("DM_VK_GPL_OPT_PACE_MS", 250);
+            if (pace > 0) {
+                if (pace > 5000) pace = 5000;
+                uint64_t rest = dt_ms * 2;
+                if (rest < (uint64_t)pace) rest = (uint64_t)pace;
+                if (rest > 600 && (uint64_t)pace < 600) rest = 600;
+                uint64_t end = now_ns() + rest * 1000000ull;
+                for (;;) {
+                    pause_point();
+                    uint64_t now = now_ns();
+                    if (now >= end) break;
+                    uint64_t left_us = (end - now) / 1000ull;
+                    usleep((useconds_t)(left_us > 20000 ? 20000 : left_us ? left_us : 1));
+                }
+            }
+        }
     }
     return NULL;
 }

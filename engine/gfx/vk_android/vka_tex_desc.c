@@ -391,8 +391,9 @@ static VkComponentSwizzle swz1(int n) { return n >= 0 && n <= 5 ? (VkComponentSw
 // levels below (nvn_mtl.m fb_prepare, "Mip-chain pass sampling the level it renders" in peanuts-docs/reference/rendering.md). DKB fills its environment cube's mip chain level by level,
 // each drawn from the one above through a view of the whole chain; sampling the attached level is a feedback loop Vulkan leaves undefined (on Adreno: NaN texels, which bloom
 // spread into white blotches and black speckles over the whole level)
+static uint64_t g_fb_gen;   // changes of the open pass's targets (vka_tex_bind_epoch)
 static vka_img *g_fb_im[9]; static uint32_t g_fb_lv[9]; static int g_nfb;
-void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_nfb = n > 9 ? 9 : n; for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; } }
+void vka_tex_feedback(vka_img *const *ims, const uint32_t *levels, int n) { g_fb_gen++; g_nfb = n > 9 ? 9 : n; for (int i = 0; i < g_nfb; i++) { g_fb_im[i] = ims[i]; g_fb_lv[i] = levels[i]; } }
 // a mip-chain pass whose sampler pins one level samples that level alone (nxnative's fb_pinned_level, nvn_mtl.m; "Upsample pass reading
 // the level above the one it renders" in peanuts-docs/reference/rendering.md). The cut above assumes the pass downsamples. An upsample pass renders level n and reads level n + 1,
 // chosen by its sampler's LOD clamp (n + 1..n + 1); in the view of the levels below n Vulkan clamps that read to level n - 1, a sharper level, and the chain adds it back up:
@@ -1449,6 +1450,35 @@ VkSampler vka_samp_id_rec(int id, VkFormat fmt) {
 // combined image+sampler descriptor memo for the recording thread (avoids separate buffer check, view lookup, frame/fence queries, and sampler lookup on cache hit)
 typedef struct { int tid, sid; uint8_t dim; uint32_t tver, sver, gen; uint64_t rg, sg; vka_img *im; VkImageView v; VkSampler s; vksm_stamp stamp; } ismemo;
 static ismemo g_ism[4096];
+// A draw's textures looked up once: make_images (vka_draw.c) takes each from this memo, and the descriptors are written from that answer while this
+// number stands still: a texture or sampler registered (g_tex_reg_gen, g_samp_reg_gen), an image made anew or let go (g_tgen, g_mapdel) and a change of the open pass's targets (g_fb_gen) move it.
+uint64_t vka_tex_bind_epoch(void) {
+    return (uint64_t)atomic_load_explicit(&g_tgen, memory_order_acquire)
+         + atomic_load_explicit(&g_mapdel, memory_order_acquire)
+         + atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire)
+         + atomic_load_explicit(&g_samp_reg_gen, memory_order_acquire)
+         + g_fb_gen;
+}
+int vka_tex_img_samp_peek(int tid, int sid, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s) {
+    if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8 || !g_tver || !g_sver) return 0;
+    ismemo *m = &g_ism[(((unsigned)tid * 131u) ^ ((unsigned)sid * 17u) ^ (unsigned)dim) & 4095];
+    uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire);
+    if (m->tid != tid || m->sid != sid || m->dim != dim || m->gen != gen) return 0;
+    uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
+    uint64_t sg = atomic_load_explicit(&g_samp_reg_gen, memory_order_acquire);
+    if (m->rg != rg || m->sg != sg) {
+        if (g_tisbuf && atomic_load_explicit(&g_tisbuf[tid], memory_order_acquire)) return 0;
+        uint32_t tv = (m->rg == rg) ? m->tver : atomic_load_explicit(&g_tver[tid], memory_order_acquire);
+        uint32_t sv = (!sid || m->sg == sg) ? m->sver : atomic_load_explicit(&g_sver[sid], memory_order_acquire);
+        if (m->tver != tv || m->sver != sv) return 0;
+        m->rg = rg; m->sg = sg;
+    }
+    if (!vksm_stamp_valid(g_tmap_gen, m->stamp) || in_fb(m->im)) return 0;
+    if (m->im->last_frame != frame) m->im->last_frame = frame;
+    if (m->im->last_fence != fence) m->im->last_fence = fence;
+    *out_v = m->v; *out_s = m->s;
+    return 1;
+}
 int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s) {
     if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8) return 0;   // 32,768 sampler IDs, every pool's span (bindless_init_once)
     int use_memo = g_tver && g_sver && tex_memo_on();

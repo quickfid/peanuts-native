@@ -463,7 +463,7 @@ public final class MainActivity extends Activity {
         sys.addView(new Ui.Setting(this, "📁", "Folders", v -> Folders.dialog(this)).value("Game, pack and save folders").chevron(this).view);
         Ui.Setting volRow = new Ui.Setting(this, "🔊", "Game volume", null).chevron(this);
         volRow.view.setOnClickListener(v -> {
-            new PadFocus.Builder(this).setTitle("Game volume")
+            new dev.peanuts.ui.Sheet(this).setTitle("Game volume")
                     .setSingleChoiceItems(Prefs.AUDIO_VOL_NAMES, Prefs.audioVolumeStep(this), (d, w) -> {
                         Prefs.audioVolume(this, w * 10);
                         volRow.value(Prefs.AUDIO_VOL_NAMES[w]);

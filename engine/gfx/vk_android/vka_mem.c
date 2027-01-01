@@ -1025,19 +1025,34 @@ static __thread lcache *t_lc;
 // lookups run ~10 times a draw (profile p2: the lookup 8 % of the replay thread, the resolver in it). The first thread that records a submission (vka_mem_rec_thread) owns it
 // for the life of the process; any other thread keeps its own TLS cache, so the global one is only ever touched by its owner (DM_VK_LC_GLOBAL=0: TLS for every thread)
 static lcache g_rlc; static _Atomic(void *) g_rlc_tp;
+// 4-slot L1D MRU segment cache for the recording thread (3 cache lines): ring-buffer UBOs and sequential draws hit the same few placed segments without probing the 64 KB g_rlc or 224 KB g_gar
+typedef struct { uint64_t gen; seg_t s[4]; } r_mru;
+static r_mru g_rmru;
+static inline void rmru_push(uint64_t gen, const seg_t *s) {
+    if (g_rmru.gen != gen) { memset(g_rmru.s, 0, sizeof g_rmru.s); g_rmru.gen = gen; }
+    if (g_rmru.s[0].lo == s->lo && g_rmru.s[0].hi == s->hi) return;
+    g_rmru.s[3] = g_rmru.s[2]; g_rmru.s[2] = g_rmru.s[1]; g_rmru.s[1] = g_rmru.s[0]; g_rmru.s[0] = *s;
+}
 void vka_mem_rec_thread(void) {
     void *tp = __builtin_thread_pointer(), *none = NULL;
     if (!atomic_load_explicit(&g_rlc_tp, memory_order_relaxed) && VKA_ENV("DM_VK_LC_GLOBAL", 1)) atomic_compare_exchange_strong(&g_rlc_tp, &none, tp);
 }
 static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a, or NULL
-    lcache *c;
-    if (__builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed)) c = &g_rlc;
-    else { c = t_lc; if (!c) c = t_lc = calloc(1, sizeof *c); }
+    int is_rec = (__builtin_thread_pointer() == atomic_load_explicit(&g_rlc_tp, memory_order_relaxed));
     uint64_t gen = atomic_load_explicit(&g_sg_gen, memory_order_acquire);
+    if (__builtin_expect(is_rec && g_rmru.gen == gen, 1)) {
+        if (a >= g_rmru.s[0].lo && a < g_rmru.s[0].hi) return &g_rmru.s[0];
+        if (a >= g_rmru.s[1].lo && a < g_rmru.s[1].hi) { seg_t t = g_rmru.s[1]; g_rmru.s[1] = g_rmru.s[0]; g_rmru.s[0] = t; return &g_rmru.s[0]; }
+        if (a >= g_rmru.s[2].lo && a < g_rmru.s[2].hi) { seg_t t = g_rmru.s[2]; g_rmru.s[2] = g_rmru.s[1]; g_rmru.s[1] = g_rmru.s[0]; g_rmru.s[0] = t; return &g_rmru.s[0]; }
+        if (a >= g_rmru.s[3].lo && a < g_rmru.s[3].hi) { seg_t t = g_rmru.s[3]; g_rmru.s[3] = g_rmru.s[2]; g_rmru.s[2] = g_rmru.s[1]; g_rmru.s[1] = g_rmru.s[0]; g_rmru.s[0] = t; return &g_rmru.s[0]; }
+    }
+    lcache *c;
+    if (is_rec) c = &g_rlc;
+    else { c = t_lc; if (!c) c = t_lc = calloc(1, sizeof *c); }
     unsigned li = (unsigned)((uint64_t)(a >> 16) * 0x9E3779B97F4A7C15ull >> 54);
     seg_t *e = c ? &c->s[li] : NULL;
     if (e && c->gen == gen) {
-        if (a >= e->lo && a < e->hi) return e;
+        if (a >= e->lo && a < e->hi) { if (is_rec) rmru_push(gen, e); return e; }
         if (a >= c->ng[li][0] && a < c->ng[li][1]) return NULL;   // in the gap this slot last found
     }
     if (pthread_rwlock_tryrdlock(&g_rw)) {   // contended: a table edit holds it
@@ -1057,6 +1072,7 @@ static const seg_t *lookup(uintptr_t a, seg_t *tmp) {   // the segment holding a
         }
 
         if (c && r) *e = *tmp;   // the answer (was g_sg[i])
+        if (is_rec && r) rmru_push(gen, tmp);
     } else if (c) {   // in no segment: the gap from the segment before a to the one after it
         c->ng[li][0] = i >= 0 ? g_sg[i].hi : 0; c->ng[li][1] = i + 1 < g_nsg ? g_sg[i + 1].lo : UINTPTR_MAX;
     }
@@ -1088,31 +1104,35 @@ uint64_t vka_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *
 // GPU bindings resolve NVN virtual pools, queue targeted cross-pool segment joins, and support CPU reads through virtual-pool mappings
 static void rjoin_queue(uintptr_t a, uintptr_t e, const char *why);
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
-// The replay thread's translations, remembered (DM_VK_GAR_MEMO, live, default 1): it translates the same few buffer ranges thousands of times a frame (DOOM Eternal binds
-// ~67,000 buffer ranges a frame, 82 % of them the range the draw before bound). A translation depends only on the segment map and the virtual pools' maps, so a slot keyed
-// by address, length and both generations answers a repeat without the segment and chunk lookups. The generations are read before translating: a change during it leaves
-// a stale key. Only the thread that owns the global lookup cache (vka_mem_rec_thread) reads or writes the slots
+// The replay thread's virtual-pool translations, remembered (DM_VK_GAR_MEMO, live, default 1): placed guest RAM resolves directly in O(1) via g_rmru / g_rlc without touching
+// nvn_sparse_gen() or polluting g_gar with per-draw ring-buffer UBO offsets. Only addresses outside placed RAM (NVN virtual pools) probe g_gar, keyed by address, length and both
+// generations. The generations are read before translating: a change during it leaves a stale key. Only the thread that owns the global lookup cache (vka_mem_rec_thread) touches g_gar.
 typedef struct { uint64_t addr, len, sg, vp, run; VkBuffer buf; VkDeviceSize off; } gar_ent;
 static gar_ent g_gar[4096];
-static uint64_t gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);
+static uint32_t g_gar_env_gen = ~0u; static int g_gar_env_on = 1;
+static uint64_t gpu_addr_run_sparse(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);
 uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
-    if (!len || __builtin_thread_pointer() != atomic_load_explicit(&g_rlc_tp, memory_order_relaxed) || !VKA_ENV("DM_VK_GAR_MEMO", 1)) return gpu_addr_run(addr, len, buf, off);
+    if (!len) return 0;
+    uint64_t run = vka_addr_run(addr, len, buf, off);
+    if (__builtin_expect(run != 0, 1)) return run;
+    if (__builtin_thread_pointer() != atomic_load_explicit(&g_rlc_tp, memory_order_relaxed)) return gpu_addr_run_sparse(addr, len, buf, off);
+    uint32_t eg = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+    if (__builtin_expect(eg != g_gar_env_gen, 0)) { g_gar_env_on = VKA_ENV("DM_VK_GAR_MEMO", 1) != 0; g_gar_env_gen = eg; }
+    if (!g_gar_env_on) return gpu_addr_run_sparse(addr, len, buf, off);
     uint64_t sg = atomic_load_explicit(&g_sg_gen, memory_order_acquire), vp = nvn_sparse_gen();
     gar_ent *e = &g_gar[(addr ^ (len << 32 | len >> 32)) * 0x9E3779B97F4A7C15ull >> 52];   // (52: the top 12 bits, 4,096 slots)
     if (e->addr == addr && e->len == len && e->sg == sg && e->vp == vp) { *buf = e->buf; *off = e->off; return e->run; }
-    uint64_t run = gpu_addr_run(addr, len, buf, off);
+    run = gpu_addr_run_sparse(addr, len, buf, off);
     if (run) *e = (gar_ent){addr, len, sg, vp, run, *buf, *off};
     return run;
 }
-static uint64_t gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
-    uint64_t run = vka_addr_run(addr, len, buf, off);
-    if (run || !len) return run;
+static uint64_t gpu_addr_run_sparse(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
     uint64_t physical = 0;
     uint64_t mapped = nvn_sparse_run(addr, len, &physical);
     if (!mapped) return 0;
     // placement only when a piece is not placed yet: a range over several placed buffers otherwise
     // takes pool_need's locked scan on every lookup (DOOM Eternal's job threads, ~36k a second)
-    run = vka_addr_run(physical, mapped, buf, off);
+    uint64_t run = vka_addr_run(physical, mapped, buf, off);
     uint64_t cov = run;
     for (VkBuffer cb; cov && cov < mapped;) {
         VkDeviceSize co;

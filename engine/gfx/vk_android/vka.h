@@ -613,6 +613,7 @@ typedef struct vka_shader {
     vkid_tab idecl;                     // its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)
     uint8_t idecl_views;                // its idecl formats are also the views of those images (DM_VK_IMG_DECL); without, idecl only tells img_retype what each access is
     vkue_tab ubext;                     // static byte extents of set 0 uniform blocks (vka_ubext.h)
+    uint8_t far_z;                      // a vertex shader whose z store became 2 w (vka_spvpatch.c vka_spv_far_position): its pipelines clamp depth
     uint8_t rs_fetch;                   // it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on
 } vka_shader;
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform

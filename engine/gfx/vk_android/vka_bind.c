@@ -92,15 +92,33 @@ int vka_walk(const vka_bstate *s, int st, const dmsh_vk_entry *e, const dmsh_vk_
                 // only where the texture word has no texture field (the reversed order, which read texture 0 and dropped the binding). Ryujinx gives the
                 // same handle type to the masked form (tex & 0xFFFFF) | (samp & 0xFFF00000), where the GPU sees the texture word's field and the sampler word's: with two full
                 // handles that form reads as before (texture from the texture word, sampler from the sampler word), not as the OR of both
-                int orh = b->kind == DMSH_VK_KIND_TEX_UBO && b->skind == DMSH_VK_KIND_SAMP_UBO && !(b->flags & DMSH_VK_BF_SAMP_RAW) && !noslot;
-                uint32_t tw = orh ? (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx) : 0, oh = 0;
-                if (orh && (tw & 0xfffff)) orh = 0;   // a texture field: read as before
-                if (orh) oh = tw | (uint32_t)ubo_word(s, st, b->sreg, b->soff + ubo_elem(b, k), 4, rd, ctx);
-                int tid = orh ? ubo_tex_id(s, oh)
-                        : b->kind == DMSH_VK_KIND_TEX_UBO ? (noslot ? 0 : ubo_tex_id(s, (uint32_t)ubo_word(s, st, reg, b->off + ubo_elem(b, k), 4, rd, ctx)))
-                        : b->kind == DMSH_VK_KIND_TEX_C2A ? ubo_tex_id(s, (uint32_t)vka_c2_handle(s, st, b->off + 8u * k))
-                        : noslot ? 0 : ubo_tex_id(s, (uint32_t)vka_tex_slot(s, st, (unsigned)reg));
-                int sid = orh ? ubo_samp_id(s, oh) : b->skind ? samp_of(s, st, b, k, rd, ctx) : 0;
+                int tid = 0, sid = 0;
+                if (b->kind == DMSH_VK_KIND_TEX_UBO) {
+                    if (!noslot) {
+                        unsigned eoff = ubo_elem(b, k);
+                        uint32_t tw = (uint32_t)ubo_word(s, st, reg, b->off + eoff, 4, rd, ctx);
+                        if (b->skind == DMSH_VK_KIND_SAMP_UBO && !(b->flags & DMSH_VK_BF_SAMP_RAW) && !(tw & 0xfffff)) {
+                            uint32_t oh = (b->sreg == reg && b->soff == b->off) ? tw : (tw | (uint32_t)ubo_word(s, st, b->sreg, b->soff + eoff, 4, rd, ctx));
+                            tid = ubo_tex_id(s, oh);
+                            sid = ubo_samp_id(s, oh);
+                        } else {
+                            tid = ubo_tex_id(s, tw);
+                            if (b->skind == DMSH_VK_KIND_SAMP_UBO && b->sreg == reg && b->soff == b->off)
+                                sid = (b->flags & DMSH_VK_BF_SAMP_RAW) ? samp_host(s, (int)(tw & 0xfff)) : ubo_samp_id(s, tw);
+                            else
+                                sid = b->skind ? samp_of(s, st, b, k, rd, ctx) : 0;
+                        }
+                    } else {
+                        sid = b->skind ? samp_of(s, st, b, k, rd, ctx) : 0;
+                    }
+                } else if (b->kind == DMSH_VK_KIND_TEX_C2A) {
+                    tid = ubo_tex_id(s, (uint32_t)vka_c2_handle(s, st, b->off + 8u * k));
+                    sid = b->skind ? samp_of(s, st, b, k, rd, ctx) : 0;
+                } else {
+                    uint32_t th = noslot ? 0 : (uint32_t)vka_tex_slot(s, st, (unsigned)reg);
+                    tid = ubo_tex_id(s, th);
+                    sid = (b->skind == DMSH_VK_KIND_SAMP_TEX && !noslot && b->sreg == reg && reg < 32) ? ubo_samp_id(s, th) : (b->skind ? samp_of(s, st, b, k, rd, ctx) : 0);
+                }
                 if (tid) { r.what = VKA_R_TEX; r.tid = tid; r.sid = sid; }
                 break; }
             case DMSH_VK_KIND_TBUF: {

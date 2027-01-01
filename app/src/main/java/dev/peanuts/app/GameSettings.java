@@ -333,6 +333,10 @@ final class GameSettings {
         advanced.add(track(recRows, Recommend.PSO_ASYNC, pso));
         advanced.add(new Ui.Setting(a, "🛠️", "Background GPL optimization", null).toggle(a, Prefs.gplOpt(a, id), (b, on) -> Prefs.gplOpt(a, id, on))
                 .says("Rebuilds GPL pipelines in the background: may warm the phone and delay new pipelines", "Off (DM_VK_GPL_OPT=0): cooler, lower watts, no compile stalls or extra cache writes"));
+        advanced.add(new Ui.Setting(a, "📐", "Uniform vec4 loads", null).toggle(a, Prefs.uboVec(a, id), (b, on) -> Prefs.uboVec(a, id, on))
+                .says("On (DM_VK_UBO_VEC=1): batches constant-component UBO reads into vec4 loads", "Off: standard scalar UBO loads"));
+        advanced.add(new Ui.Setting(a, "🔋", "ADPF power efficiency", null).toggle(a, Prefs.adpfEff(a, id), (b, on) -> Prefs.adpfEff(a, id, on))
+                .says("On (DM_VK_ADPF_EFF=1): prefers lower clocks and cooler thermals on Android 15+", "Off: standard ADPF performance boost"));
         advanced.add(new Ui.Setting(a, "💾", "RAM saver", null).toggle(a, Prefs.ramSaver(a, id), (b, on) -> Prefs.ramSaver(a, id, on))
                 .says("Texture data in a file: needs GBs free", "Texture data in compressed RAM"));
         advanced.add(new Ui.Setting(a, "⚡", "Use fast cores", null).toggle(a, Prefs.pinThreads(a, id), (b, on) -> Prefs.pinThreads(a, id, on))

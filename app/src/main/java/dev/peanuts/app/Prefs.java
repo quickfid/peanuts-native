@@ -251,7 +251,7 @@ public final class Prefs {
     /** The recommended frame rate cap as the launcher stores it (Recommend.cap), null for none */
     static Integer recCap(Context c, String titleId) { return Recommend.cap(rec(c, titleId, Recommend.FPS_CAP), limited(titleId)); }
     /** Game settings › Reset to defaults: every choice of the game's own back to the main screen's default (Extra environment's lines stay) */
-    static final String[] GAME_SETTINGS = {"window", "render_pct", "gfx_quality", "fps_cap", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "vk_gpl_opt", "decouple", "hold60", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "cheats", "console_mode", "res_scale", "fg_choice", "lsfg"};   // console_mode (ScreenMode), res_scale (ResScale); fg_choice: the frame generator (Lsfg.choice), lsfg: its older on / off (moved by Lsfg.migrate)
+    static final String[] GAME_SETTINGS = {"window", "render_pct", "gfx_quality", "fps_cap", "gpu_driver", "gpu_ts", "pause_return", "ndsr_choice2", "ndsr_sharp", "drs2", "ram_saver", "vk_gpl_opt", "vk_ubo_vec", "vk_adpf_eff", "decouple", "hold60", "full_vegetation", "gsr2_clarity", "dlss_sharp", "dlss_mode", "scene_res", "res_preset", "aspect", "cheats", "console_mode", "res_scale", "fg_choice", "lsfg"};   // console_mode (ScreenMode), res_scale (ResScale); fg_choice: the frame generator (Lsfg.choice), lsfg: its older on / off (moved by Lsfg.migrate)
     static void resetGame(Context c, String titleId) {
         SharedPreferences.Editor e = of(c).edit();
         for (String k : GAME_SETTINGS) e.remove(gameKey(k, titleId));
@@ -603,6 +603,12 @@ public final class Prefs {
     /** Game settings › Background GPL optimization (DM_VK_GPL_OPT): rebuilds linked GPL pipelines in the background. On by default; turning off on Turnip avoids background compile storms, gate waits and extra cache rewrites */
     static boolean gplOpt(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_gpl_opt", titleId), true); }
     static void gplOpt(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_gpl_opt", titleId), on).commit(); }
+    /** Game settings › Uniform vec4 loads (DM_VK_UBO_VEC=1, PR #4312): rewrites computed-offset constant-component UBO scalar reads to vec4 loads on module load. Off by default */
+    static boolean uboVec(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_ubo_vec", titleId), false); }
+    static void uboVec(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_ubo_vec", titleId), on).commit(); }
+    /** Game settings › ADPF power efficiency (DM_VK_ADPF_EFF=1, Android 15+ API 35): hints the platform ADPF session to prefer power efficiency over aggressive boosts. Off by default */
+    static boolean adpfEff(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_eff", titleId), false); }
+    static void adpfEff(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_adpf_eff", titleId), on).commit(); }
     /**
      * RAM saver (per game, off by default; from Anka Native, NOTICE.md): DM_MEM_FILEBACK=1 with DM_MEM_FILEBACK_KINDS=shader,texture for the host (shader-code pools are
      * file-backed for every game by default; this adds the texture kind), so the game's large write-once texture pools live in a file in the app's cache folder instead of anonymous memory: clean file pages the kernel drops instead of compressing them into

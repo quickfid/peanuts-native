@@ -87,7 +87,7 @@ public final class GameAreas {
         group(FILES, "On this device", "Folders", "folder", "Add to home screen", "shortcut");
         group(HELP, "Help", "Played", "clock", "Try again", "update", "Share log…", "share", "Share log", "share", "Share build log", "log-build", "Report how it runs…", "check");
         group(ADVANCED, "Advanced", "GPU timing", "timing", "Instanced draws", "copies", "Classic render passes", "passes", "Background pipelines", "pipeline",
-                "Background GPL optimization", "pipeline", "RAM saver", "memory", "Use fast cores", "cores", "Pause on return", "pause", "Advanced switches", "search", "Extra environment", "terminal");
+                "Background GPL optimization", "pipeline", "Uniform vec4 loads", "pipeline", "ADPF power efficiency", "cores", "RAM saver", "memory", "Use fast cores", "cores", "Pause on return", "pause", "Advanced switches", "search", "Extra environment", "terminal");
     }
 
     /** The headings upstream builds its rows under (its sections and the Saves and Storage tabs' labels), to the area a row it adds later goes to */

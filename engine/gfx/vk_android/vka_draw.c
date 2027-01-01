@@ -2543,7 +2543,11 @@ static uint32_t *read_indices(uint64_t addr, int itype, uint32_t count) {
 // The dynamic state the command buffer holds: each draw sets only what changed (the draw path set some 25 states a draw). Valid from the first draw of a submission until
 // something else binds a graphics pipeline with static state (the masked stencil clear: vka_dyn_invalidate) or the submission ends; every graphics pipeline of the draws has
 // the same dynamic states (vka_pso.c), so binding one keeps them, except a mesh pipeline, which has no topology or primitive restart (vka_draw resets DY.topo / DY.pr after one)
-static struct { int valid; VkPipeline pipe; VkViewport vp; VkRect2D sc; uint32_t cull, ff, topo, dt, dw, dc, dbt, stt, dbe, rd, pr, sop[8], smask[6], fbl; float db[3], bc[4]; } DY;   // fbl: the feedback loop aspects (V.fb_loop)
+static struct {
+    int valid; VkPipeline pipe; VkViewport vp; VkRect2D sc;
+    uint32_t cull, ff, topo, dt, dw, dc, dbt, stt, dbe, rd, pr, sop[8], smask[6], fbl; float db[3], bc[4];
+    uint64_t s_dyn, pass_id; p_scissor sc_in; int had_sc, eq_relax, dloop, origin_bits, had_di, di_itype;
+} DY;   // fbl: the feedback loop aspects (V.fb_loop)
 #define DY_SET(f, val, call) do { if (!DY.valid || !g_dyn_filter || memcmp(&DY.f, &(val), sizeof DY.f)) { memcpy(&DY.f, &(val), sizeof DY.f); call; } } while (0)
 #define DY_SET1(f, val, call) do { uint32_t v_ = (val); if (!DY.valid || !g_dyn_filter || DY.f != v_) { DY.f = v_; call; } } while (0)
 // The index buffer the command buffer holds: bound again only when it changes (DM_VK_VB_FILTER), forgotten with the dynamic state
@@ -2556,7 +2560,7 @@ static void ib_bind(VkBuffer b, VkDeviceSize o, VkDeviceSize size, VkIndexType t
     IB.valid = 1; IB.b = b; IB.o = o; IB.size = size; IB.t = t;
 }
 static void inst_reset(void);
-static void fbl_pass_begin(void) { DY.fbl = ~0u; }   // feedback loops: emitted again at the pass's first draw
+static void fbl_pass_begin(void) { DY.fbl = ~0u; DY.s_dyn = 0; }   // feedback loops: emitted again at the pass's first draw
 // Qualcomm's driver (512.676.53, Adreno 740) does not carry the depth / stencil dynamic state into a new render pass (vkCmdBeginRendering):
 // a pass whose draws set none of it, because it equals what the pass before left, draws as if with other depth state (Pokémon: Let's Go's lab pass after its shadow pass,
 // both depth test, write, LESS: every lit pixel 0), while Vulkan keeps dynamic state for the life of the command buffer and Turnip draws it right. Setting any one of them
@@ -2564,8 +2568,9 @@ static void fbl_pass_begin(void) { DY.fbl = ~0u; }   // feedback loops: emitted 
 static void ds_forget(void) {
     DY.dt = DY.dw = DY.dc = DY.dbt = DY.stt = 0xffffffffu;
     memset(DY.sop, 0xff, sizeof DY.sop); memset(DY.smask, 0xff, sizeof DY.smask);
+    DY.s_dyn = 0;
 }
-void vka_dyn_invalidate(void) { DY.valid = 0; VB.valid = 0; VBC.valid = 0; IB.valid = 0; g_pd[0].n = g_pd[1].n = 0; inst_reset(); }
+void vka_dyn_invalidate(void) { DY.valid = 0; DY.s_dyn = 0; VB.valid = 0; VBC.valid = 0; IB.valid = 0; g_pd[0].n = g_pd[1].n = 0; inst_reset(); }
 #define PT(i) do { if (g_prof) { uint64_t t_ = cntvct(); if ((i) > 0 && g_pt_ph == (i) - 1) g_pt[(i) > 0 ? (i) - 1 : 0] += t_ - g_pt_last; g_pt_last = t_; g_pt_ph = (i); } } while (0)
 // ---------- Instanced runs (DM_VK_INSTANCE) ----------
 // Donkey Kong Bananza draws many objects as runs of draws that repeat one mesh (the same pipeline, index range, base vertex and vertex streams) and differ only in where one
@@ -2990,7 +2995,7 @@ static int prepass_draw(const vka_dstate *d, const p_set_rt *rt, int has_rt, con
     memcpy(d2.b.samp[1], s->samp, sizeof s->samp); memcpy(d2.b.img[1], s->img, sizeof s->img); d2.s_ssbo[1] = s->s_ssbo; d2.s_tex[1] = s->s_tex;
     d2.ds = s->ds; memcpy(d2.st_vmask, s->st_vmask, sizeof d2.st_vmask); memcpy(d2.st_wmask, s->st_wmask, sizeof d2.st_wmask); memcpy(d2.st_ref, s->st_ref, sizeof d2.st_ref);
     d2.poly = s->poly; d2.po = s->po; d2.depth_clamp = s->depth_clamp; d2.color = s->color; d2.alpha_ref = s->alpha_ref; d2.ms = s->ms;
-    d2.chmask.mask = 0;
+    d2.chmask.mask = 0; d2.s_dyn = vka_stamp();
     static _Atomic int logged; if (atomic_fetch_add(&logged, 1) < 4)
         VLOG("mesh_prepass_cut: the depth of prepass %016llx drawn with colour mesh %016llx and pixel shader %016llx (inputs moved), then the colour pass as asked",
              (unsigned long long)cut[i][0], (unsigned long long)cut[i][1], (unsigned long long)s->fs->key);
@@ -3008,7 +3013,7 @@ static int mesh_writes(vka_shader *const *sh) {
 // DM_VK_MESH_PREPASS_SIDE=0 (live): not run, as before
 static void prepass_side(const vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, vka_shader *const *sh) {
     if (!VKA_ENV("DM_VK_MESH_PREPASS_SIDE", 1) || !mesh_writes(sh)) return;
-    static vka_dstate d2; d2 = *d; d2.rast_discard = 1;
+    static vka_dstate d2; d2 = *d; d2.rast_discard = 1; d2.s_dyn = vka_stamp();
     static _Atomic int logged; if (atomic_fetch_add(&logged, 1) < 4)
         VLOG("mesh_prepass_cut: prepass %016llx writes guest memory: run with rasterizer discard, so its writes happen and nothing is rasterized", (unsigned long long)sh[7]->key);
     g_pp_side = 1; draw_body(&d2, rt, has_rt, sc, has_sc, dw, NULL); g_pp_side = 0;
@@ -3448,11 +3453,23 @@ DRAW_STEP int draw_bind(draw_st *c) {
 // The dynamic state: viewport, scissor, rasterizer, depth / stencil, primitive restart, feedback loops; then a mod library's vertex hook and viewport; 0 = not drawn
 DRAW_STEP int draw_dyn(draw_st *c) {
     vka_dstate *d = c->d; const p_scissor *sc = c->sc; int has_sc = c->has_sc; const p_draw *dw = c->dw; const p_draw_idx *di = c->di; vka_shader **sh = c->sh; int mesh = c->mesh; VkPrimitiveTopology topo = c->topo; int eq_relax = c->eq_relax; uint32_t fbl_seen = c->fbl_seen;
+    int origin_bits = (vka_origin_ll() != 0) | ((vka_queue_origin_ll() != 0) << 1);
+    if (DY.valid && g_dyn_filter && !mesh && DY.s_dyn && DY.s_dyn == d->s_dyn && DY.pass_id == vka_n_rp &&
+        DY.topo == (uint32_t)topo && DY.eq_relax == eq_relax && DY.dloop == R.dloop && DY.origin_bits == origin_bits &&
+        DY.had_sc == has_sc && (!has_sc || (DY.sc_in.x == sc->x && DY.sc_in.y == sc->y && DY.sc_in.w == sc->w && DY.sc_in.h == sc->h)) &&
+        (!d->restart.on || (DY.had_di == (di != NULL) && (!di || DY.di_itype == di->itype))) &&
+        !fbl_seen && !(V.fb_loop && g_denv.oq_sysmem && !R.oqsys) && !vka_vertex_hook) {
+        if (R.nci && !R.bc_full && !d->rast_discard && sh[2]) R.bc_full = 1;
+        c->restart = (int)DY.pr;
+        c->hd = R.df != VK_FORMAT_UNDEFINED;
+        return 1;
+    }
+    DY.s_dyn = 0;   // cleared before any state write so early return on empty scissor cannot leave a stale stamp
     // Viewport and scissor. The translator writes clip space for Metal (y up, origin upper left): Metal's viewport, flipped for a lower-left window origin as on Metal, then given
     // a negative height, maps it as Metal does (peanuts-docs/development/android/SHADERS.md "Depth and Y")
     float vx = d->has_vp ? d->vp[0][0] : 0, vy = d->has_vp ? d->vp[0][1] : 0, vw = d->has_vp ? d->vp[0][2] : (float)R.full_w, vh = d->has_vp ? d->vp[0][3] : (float)R.full_h;
     if (R.rsc && d->has_vp) { vx *= R.rsf; vy *= R.rsf; vw *= R.rsf; vh *= R.rsf; }   // the game's viewport in a scaled pass's pixels (DM_RES_SCALE; without one it is the pass's own size above)
-    if (vka_origin_ll()) { vy += vh; vh = -vh; }
+    if (origin_bits & 1) { vy += vh; vh = -vh; }
     { uint32_t sw; memcpy(&sw, d->vp_sw[0], 4);
       if (sw == 0x100) { vy += vh; vh = -vh; }
       else if (sw) VRED_ONCE("viewport swizzle %d,%d,%d,%d not implemented (drawn unswizzled)", d->vp_sw[0][0], d->vp_sw[0][1] ^ 2, d->vp_sw[0][2] ^ 4, d->vp_sw[0][3] ^ 6); }
@@ -3492,7 +3509,7 @@ DRAW_STEP int draw_dyn(draw_st *c) {
 
     // Rasterizer and depth / stencil
     DY_SET1(cull, (uint32_t)(d->poly.cull == NVN_FACE_FRONT ? VK_CULL_MODE_FRONT_BIT : d->poly.cull == NVN_FACE_BACK ? VK_CULL_MODE_BACK_BIT : d->poly.cull == NVN_FACE_FRONT_AND_BACK ? VK_CULL_MODE_FRONT_AND_BACK : VK_CULL_MODE_NONE), vk.vkCmdSetCullMode(g_cb, DY.cull));
-    DY_SET1(ff, (uint32_t)((d->poly.front == NVN_FRONT_FACE_CCW) != vka_queue_origin_ll() ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE), vk.vkCmdSetFrontFace(g_cb, DY.ff));   // as nvn_mtl.m's winding
+    DY_SET1(ff, (uint32_t)((d->poly.front == NVN_FRONT_FACE_CCW) != (origin_bits >> 1) ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE), vk.vkCmdSetFrontFace(g_cb, DY.ff));   // as nvn_mtl.m's winding
     // A mesh pipeline has no input assembly: the topology and primitive restart are not set for it, and set again at the next draw that has them (its pipeline bind may
     // have left them undefined)
     if (mesh) DY.topo = DY.pr = ~0u;
@@ -3536,6 +3553,7 @@ DRAW_STEP int draw_dyn(draw_st *c) {
     // it) announces the feedback loop (VK_EXT_attachment_feedback_loop_dynamic_state): the colour aspect whenever a colour attachment is sampled, depth only when the draw writes
     // depth. A tiling driver (Turnip) then renders that pass in system memory, where the reads see the pass's own writes, and flushes between overlapping primitives; in tile
     // memory they read what the image held before the pass (TU_DEBUG=sysmem did the same for every pass of every game). Each fragment shader that does it is logged once
+    int oqa_set = 0;
     if (V.fb_loop) {
         // R.dloop: the depth aspect stays in the loop for every depth-writing draw after one that sampled and wrote depth
         uint32_t fm_own = (fbl_seen & VK_IMAGE_ASPECT_COLOR_BIT) | ((fbl_seen & VK_IMAGE_ASPECT_DEPTH_BIT) && DY.dw ? VK_IMAGE_ASPECT_DEPTH_BIT : 0);
@@ -3553,12 +3571,17 @@ DRAW_STEP int draw_dyn(draw_st *c) {
           if (__builtin_expect(oqm && !R.oqsys, 0)) {
               int hc = 0; for (uint32_t i = 0; i < R.ncolor && i < 8; i++) if (R.cf[i] != VK_FORMAT_UNDEFINED) hc = 1;
               uint32_t oqa = vka_oq_sysmem_aspect(oqm, V.driver_id, 1, vka_oq_will_begin(), R.oqsys, hc, R.df != VK_FORMAT_UNDEFINED);
-              if (oqa) { R.oqsys = 1; fm |= oqa; vka_oq_sysmem_note(); }
+              if (oqa) { R.oqsys = 1; fm |= oqa; oqa_set = 1; vka_oq_sysmem_note(); }
           } }
 
         DY_SET1(fbl, fm, vk.vkCmdSetAttachmentFeedbackLoopEnableEXT(g_cb, DY.fbl));
     }
     DY.valid = 1;
+    if (!mesh && !fbl_seen && !oqa_set && !vka_vertex_hook) {
+        DY.s_dyn = d->s_dyn; DY.pass_id = vka_n_rp; DY.eq_relax = eq_relax; DY.dloop = R.dloop; DY.origin_bits = origin_bits;
+        DY.had_sc = has_sc; if (has_sc) DY.sc_in = *sc;
+        DY.had_di = di != NULL; DY.di_itype = di ? di->itype : 0;
+    }
     // A mod library's vertex hook (NULL unless one is set, dm_mod.h): it may rewrite the draw's vertices in guest memory before the GPU reads them
     if (__builtin_expect(vka_vertex_hook != NULL, 0)) {
         if (!mesh && sh[0] && d->nattr > 0 && !(di && di->ind) && !(dw && dw->ind))

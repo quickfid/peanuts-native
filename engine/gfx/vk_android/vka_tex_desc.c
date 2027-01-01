@@ -265,6 +265,13 @@ static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int 
     if (*n == *cap) { *cap = *cap ? *cap * 2 : 256; *list = realloc(*list, (size_t)*cap * sizeof **list); }
     (*list)[(*n)++] = id;
 }
+static _Atomic uint64_t g_tex_reg_gen = 1, g_samp_reg_gen = 1;   // bumped on any texture / sampler registration so recording memos skip 5 MB g_tver/g_tisbuf arrays when unchanged
+static uint32_t g_tm_env_gen = ~0u; static int g_tm_env_on = 1;
+static inline int tex_memo_on(void) {
+    uint32_t eg = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+    if (__builtin_expect(eg != g_tm_env_gen, 0)) { g_tm_env_on = VKA_ENV("DM_VK_TEX_MEMO", 1) != 0; g_tm_env_gen = eg; }
+    return g_tm_env_on;
+}
 static void treg(int id, const tex_t *t, const view_t *v, int img) {
     if (id <= 0) return;
     pthread_mutex_lock(&g_tmu);
@@ -284,6 +291,7 @@ static void treg(int id, const tex_t *t, const view_t *v, int img) {
     if (g_tver) atomic_fetch_add_explicit(&g_tver[id], 1, memory_order_release);
     if (!g_tisbuf) g_tisbuf = calloc(1 << 20, 1);
     if (g_tisbuf) atomic_store_explicit(&g_tisbuf[id], t && (v && v->set_target ? v->target : t->d.target) == NVN_TEXTURE_TARGET_BUFFER, memory_order_release);
+    atomic_fetch_add_explicit(&g_tex_reg_gen, 1, memory_order_release);
     pthread_mutex_unlock(&g_tmu);
 }
 int vka_tex_id_is_buffer(int id) {   // The lock-free flag table covers the GPU-addressable range.
@@ -307,6 +315,7 @@ void gpb_reg_samp(int id, const samp_par *p) {
     if (VKA_ENV("DM_VK_SAMP_LOG", 0)) VLOG("sampler registered: ID %d wrap %d,%d,%d filter min %d mag %d lod %g..%g aniso %g compare %d", id, p->ws, p->wt, p->wr, p->minf, p->magf, p->lod_min, p->lod_max, p->aniso, p->cmp_mode);
     if (!g_sver) g_sver = calloc(4096 * 8, sizeof *g_sver);
     if (g_sver) atomic_fetch_add_explicit(&g_sver[id], 1, memory_order_release);
+    atomic_fetch_add_explicit(&g_samp_reg_gen, 1, memory_order_release);
     pthread_mutex_unlock(&g_tmu);
 }
 void gpb_set_tex_pool_n(int n) { (void)n; }
@@ -734,34 +743,47 @@ int vka_tex_id_in_pass(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-typedef struct { int id; uint8_t dim; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; vksm_stamp stamp; } vmemo;   // keep the view's resolved format with its handle
+typedef struct { int id; uint8_t dim; uint32_t ver, gen; uint64_t rg; vka_img *im; VkImageView v; VkFormat fmt; vksm_stamp stamp; } vmemo;   // keep the view's resolved format with its handle
 static vmemo g_vm[8192];
 static inline vmemo *vm_slot(int id, uint8_t dim) { return &g_vm[(((unsigned)id * 2654435761u) ^ ((unsigned)dim * 40503u)) & 8191]; }
-static inline int vm_hit(const vmemo *m, int id, uint8_t dim) {
-    return m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im);
+static inline int vm_match_ver(vmemo *m, int id, uint64_t rg) {
+    if (__builtin_expect(m->rg == rg, 1)) return 1;
+    if (m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire)) { m->rg = rg; return 1; }
+    return 0;
+}
+static inline int vm_hit(vmemo *m, int id, uint8_t dim) {
+    if (m->id != id || m->dim != dim || !g_tver) return 0;
+    uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
+    uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire);
+    return m->gen == gen && vm_match_ver(m, id, rg) && vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im);
 }
 int vka_tex_id_in_pass_rec(int id, uint8_t dim) {
     if (!g_nfb || id <= 0) return 0;
-    if (id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1)) {
-        const vmemo *m = vm_slot(id, dim);
-        if (m->id == id && m->dim == dim && g_tver && m->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && m->gen == atomic_load_explicit(&g_tgen, memory_order_acquire) && vksm_stamp_valid(g_tmap_gen, m->stamp) && m->im)
-            return in_fb(m->im) ? (m->im->f.kind >= 3 ? 2 : 1) : 0;
+    if (id < (1 << 20) && g_tver && tex_memo_on()) {
+        vmemo *m = vm_slot(id, dim);
+        if (m->id == id && m->dim == dim && m->im) {
+            uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
+            uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire);
+            if (m->gen == gen && vm_match_ver(m, id, rg) && vksm_stamp_valid(g_tmap_gen, m->stamp))
+                return in_fb(m->im) ? (m->im->f.kind >= 3 ? 2 : 1) : 0;
+        }
     }
     return vka_tex_id_in_pass(id);
 }
 // vka_tex_id_view for the recording thread (one thread at a time: the replay worker, or the submitting thread inline), with the memo; storage images take the full path
 VkImageView vka_tex_id_view_rec(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat *actual) {   // these views are always in GENERAL
-    if (storage || id <= 0 || id >= (1 << 20) || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL);
+    if (storage || id <= 0 || id >= (1 << 20) || !tex_memo_on()) return id_view(id, cb, dim, storage, NULL, VK_FORMAT_UNDEFINED, actual, NULL);
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim)) {
         if (m->im) { m->im->last_frame = vka_frame(); m->im->last_fence = vka_fence_last(); }
         if (actual) *actual = m->fmt;
         return m->v;
     }
+    uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
     uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = g_tver ? atomic_load_explicit(&g_tver[id], memory_order_acquire) : 0;
     vksm_stamp stamp = {0}; VkFormat fmt = VK_FORMAT_UNDEFINED; vka_img *im = NULL; VkImageView v = id_view(id, cb, dim, 0, &im, VK_FORMAT_UNDEFINED, &fmt, &stamp);
     if (im) { im->last_frame = vka_frame(); im->last_fence = vka_fence_last(); }
-    if (v && im && g_tver && !in_fb(im) && !relist_im_pending(im)) *m = (vmemo){id, dim, ver, gen, im, v, fmt, stamp};   // (not while its image waits to be remade: relist_im_pending)
+    if (v && im && g_tver && !in_fb(im) && !relist_im_pending(im)) *m = (vmemo){id, dim, ver, gen, rg, im, v, fmt, stamp};   // (not while its image waits to be remade: relist_im_pending)
     if (actual) *actual = fmt;
     return v;
 }
@@ -772,37 +794,41 @@ VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_
     return v;
 }
 int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo holds the ID (its image was made)
-    if (id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_hit(vm_slot(id, dim), id, dim)) return 0;
+    if (id > 0 && id < (1 << 20) && tex_memo_on() && vm_hit(vm_slot(id, dim), id, dim)) return 0;
     return vka_tex_id_pending(id);
 }
 // per-submission premake memo for DM_VK_TABLE_PREMAKE (vka_draw.c make_images). Once (id, dim) has been confirmed non-pending, slotted, and stamped
 // last_frame/last_fence in submission sub, subsequent draws in the same submission skip vka_tex_id_pending_rec / vka_tex_id_view_rec while its registration and image epochs hold
-typedef struct { uint64_t sub; int id; uint8_t dim; uint32_t ver, gen; vksm_stamp stamp; } pmemo;
+typedef struct { uint64_t sub, rg; int id; uint8_t dim; uint32_t ver, gen; vksm_stamp stamp; } pmemo;
 static pmemo g_pm[4096];
 int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uint64_t sub) {
-    if (id <= 0 || id >= (1 << 20) || !g_tver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) {
+    if (id <= 0 || id >= (1 << 20) || !g_tver || !tex_memo_on()) {
         if (vka_tex_id_pending_rec(id, dim)) { if (dry) return 1; vka_tex_id_view(id, cb, dim, 0, NULL); return 1; }
         if (dry) vka_tex_id_view_rec(id, cb, dim, 0, NULL);
         return 0;
     }
-    uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
+    uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
+    uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire);
     pmemo *p = &g_pm[((unsigned)id * 7u + dim) & 4095];
-    if (p->sub == sub && p->id == id && p->dim == dim && p->ver == ver && p->gen == gen && vksm_stamp_valid(g_tmap_gen, p->stamp)) return 0;
+    if (p->sub == sub && p->id == id && p->dim == dim && p->gen == gen &&
+        (__builtin_expect(p->rg == rg, 1) || (p->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && (p->rg = rg, 1))) &&
+        vksm_stamp_valid(g_tmap_gen, p->stamp)) return 0;
+    uint32_t ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
     vmemo *m = vm_slot(id, dim);
     if (vm_hit(m, id, dim)) {
         if (m->im) { m->im->last_frame = vka_frame(); m->im->last_fence = vka_fence_last(); }
-        *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
+        *p = (pmemo){sub, rg, id, dim, ver, gen, m->stamp};
         return 0;
     }
     if (vka_tex_id_pending(id)) {
         if (dry) return 1;
         vka_tex_id_view_rec(id, cb, dim, 0, NULL);
-        if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
+        if (vm_hit(m, id, dim)) *p = (pmemo){sub, rg, id, dim, ver, gen, m->stamp};
         return 1;
     }
     if (dry) {
         vka_tex_id_view_rec(id, cb, dim, 0, NULL);
-        if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
+        if (vm_hit(m, id, dim)) *p = (pmemo){sub, rg, id, dim, ver, gen, m->stamp};
     }
     return 0;
 }
@@ -864,18 +890,20 @@ int vka_tex_id_tbuf(int id, int want, int storage, uint64_t *addr, uint64_t *byt
 }
 // recording-thread memo for vka_tex_id_tbuf, keyed by registration version (g_tver[id]) so hot texel-buffer bindings skip g_tmu and buf_feats()
 int vka_tex_id_tbuf_rec(int id, int want, int storage, uint64_t *addr, uint64_t *bytes, VkFormat *fmt, uint32_t *texel) {
-    static struct { int id; uint8_t want, storage, ok; uint32_t ver; uint64_t addr, bytes; VkFormat fmt; uint32_t texel; } m[2048];
-    if (id <= 0 || id >= (1 << 20) || !g_tver || !VKA_ENV("DM_VK_TEX_MEMO", 1)) return vka_tex_id_tbuf(id, want, storage, addr, bytes, fmt, texel);
-    uint32_t ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
+    static struct { int id; uint8_t want, storage, ok; uint32_t ver; uint64_t rg, addr, bytes; VkFormat fmt; uint32_t texel; } m[2048];
+    if (id <= 0 || id >= (1 << 20) || !g_tver || !tex_memo_on()) return vka_tex_id_tbuf(id, want, storage, addr, bytes, fmt, texel);
+    uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
     typeof(m[0]) *e = &m[(((unsigned)id * 13u) ^ ((unsigned)want * 5u) ^ (unsigned)(storage != 0)) & 2047];
-    if (e->id == id && e->want == (uint8_t)want && e->storage == (uint8_t)(storage != 0) && e->ver == ver) {
+    if (e->id == id && e->want == (uint8_t)want && e->storage == (uint8_t)(storage != 0) &&
+        (__builtin_expect(e->rg == rg, 1) || (e->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && (e->rg = rg, 1)))) {
         if (!e->ok) return 0;
         *addr = e->addr; *bytes = e->bytes; *fmt = e->fmt; *texel = e->texel;
         return 1;
     }
+    uint32_t ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
     uint64_t a = 0, n = 0; VkFormat f = VK_FORMAT_UNDEFINED; uint32_t tx = 0;
     int ok = vka_tex_id_tbuf(id, want, storage, &a, &n, &f, &tx);
-    *e = (typeof(*e)){id, (uint8_t)want, (uint8_t)(storage != 0), (uint8_t)ok, ver, a, n, f, tx};
+    *e = (typeof(*e)){id, (uint8_t)want, (uint8_t)(storage != 0), (uint8_t)ok, ver, rg, a, n, f, tx};
     if (ok) { *addr = a; *bytes = n; *fmt = f; *texel = tx; }
     return ok;
 }
@@ -895,13 +923,14 @@ int vka_tex_id_class(int id) {
 }
 // vka_tex_id_class for the recording thread: a memo by ID, valid while the ID was not registered again (its version: the class is its registration's format); the draws ask it for each texture they bind (vka_draw.c tex_masks, img_retype)
 int vka_tex_id_class_rec(int id) {
-    static struct { int id; uint32_t ver; int cls; } m[8192];
+    static struct { int id; uint32_t ver; uint64_t rg; int cls; } m[8192];
     if (id <= 0 || id >= (1 << 20) || !g_tver) return vka_tex_id_class(id);
-    uint32_t ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
+    uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
     typeof(m[0]) *e = &m[(unsigned)id & 8191];
-    if (e->id == id && e->ver == ver) return e->cls;
+    if (e->id == id && (__builtin_expect(e->rg == rg, 1) || (e->ver == atomic_load_explicit(&g_tver[id], memory_order_acquire) && (e->rg = rg, 1)))) return e->cls;
+    uint32_t ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
     int c = vka_tex_id_class(id);
-    e->id = id; e->ver = ver; e->cls = c;
+    e->id = id; e->ver = ver; e->rg = rg; e->cls = c;
     return c;
 }
 // The replay's own storage view of texture ID id's image as R32_UINT, its texels' 32-bit words (a 4-byte colour format without storage use of its own: B10G11R11 on
@@ -1363,11 +1392,13 @@ int vka_tex_id_pending(int id) {
 _Static_assert(VKSF_LINEAR == VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT && VKSF_MINMAX == VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_MINMAX_BIT, "vka_sampfilter.h feature bits");
 VkSampler vka_samp_id_rec(int id, VkFormat fmt) {
     if (id <= 0 || id >= 4096 * 8) return VK_NULL_HANDLE;   // 32,768 sampler IDs, every pool's span (bindless_init_once)
-    static struct { int id; uint32_t ver; VkFormat fmt; VkSampler s; } memo[2048];
+    static struct { int id; uint32_t ver; uint64_t sg; VkFormat fmt; VkSampler s; } memo[2048];
     typeof(memo[0]) *m = &memo[((unsigned)id + 31u * (unsigned)fmt) & 2047];
-    int use_memo = g_sver && VKA_ENV("DM_VK_TEX_MEMO", 1);
+    int use_memo = g_sver && tex_memo_on();
+    uint64_t sg = use_memo ? atomic_load_explicit(&g_samp_reg_gen, memory_order_acquire) : 0;
+    if (use_memo && m->id == id && m->fmt == fmt && m->s &&
+        (__builtin_expect(m->sg == sg, 1) || (m->ver == atomic_load_explicit(&g_sver[id], memory_order_acquire) && (m->sg = sg, 1)))) return m->s;
     uint32_t ver = use_memo ? atomic_load_explicit(&g_sver[id], memory_order_acquire) : 0;
-    if (use_memo && m->id == id && m->ver == ver && m->fmt == fmt && m->s) return m->s;
     pthread_mutex_lock(&g_tmu);
     VkSampler s = VK_NULL_HANDLE;
     if (id < g_nsreg) {   // sampler chosen by the view format
@@ -1386,27 +1417,43 @@ VkSampler vka_samp_id_rec(int id, VkFormat fmt) {
         }
     }
     pthread_mutex_unlock(&g_tmu);
-    if (use_memo) *m = (typeof(*m)){id, ver, fmt, s};   // sampler chosen by the view format
+    if (use_memo) *m = (typeof(*m)){id, ver, sg, fmt, s};   // sampler chosen by the view format
     return s;
 }
 // combined image+sampler descriptor memo for the recording thread (avoids separate buffer check, view lookup, frame/fence queries, and sampler lookup on cache hit)
-typedef struct { int tid, sid; uint8_t dim; uint32_t tver, sver, gen; vka_img *im; VkImageView v; VkSampler s; vksm_stamp stamp; } ismemo;
+typedef struct { int tid, sid; uint8_t dim; uint32_t tver, sver, gen; uint64_t rg, sg; vka_img *im; VkImageView v; VkSampler s; vksm_stamp stamp; } ismemo;
 static ismemo g_ism[4096];
 int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s) {
     if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8) return 0;   // 32,768 sampler IDs, every pool's span (bindless_init_once)
-    if (g_tisbuf && atomic_load_explicit(&g_tisbuf[tid], memory_order_acquire)) return 0;
-    int use_memo = g_tver && g_sver && VKA_ENV("DM_VK_TEX_MEMO", 1);
+    int use_memo = g_tver && g_sver && tex_memo_on();
     ismemo *m = &g_ism[(((unsigned)tid * 131u) ^ ((unsigned)sid * 17u) ^ (unsigned)dim) & 4095];
+    uint64_t rg = use_memo ? atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire) : 0;
+    uint64_t sg = use_memo ? atomic_load_explicit(&g_samp_reg_gen, memory_order_acquire) : 0;
     uint32_t gen = use_memo ? atomic_load_explicit(&g_tgen, memory_order_acquire) : 0;
+    if (__builtin_expect(use_memo && m->tid == tid && m->sid == sid && m->dim == dim && m->gen == gen, 1)) {
+        if (__builtin_expect(m->rg == rg && m->sg == sg, 1)) {
+            if (vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im)) {
+                if (m->im->last_frame != frame) m->im->last_frame = frame;
+                if (m->im->last_fence != fence) m->im->last_fence = fence;
+                *out_v = m->v; *out_s = m->s;
+                return 1;
+            }
+        } else {
+            if (g_tisbuf && atomic_load_explicit(&g_tisbuf[tid], memory_order_acquire)) return 0;
+            uint32_t tv = (m->rg == rg) ? m->tver : atomic_load_explicit(&g_tver[tid], memory_order_acquire);
+            uint32_t sv = (!sid || m->sg == sg) ? m->sver : atomic_load_explicit(&g_sver[sid], memory_order_acquire);
+            if (m->tver == tv && m->sver == sv && vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im)) {
+                m->rg = rg; m->sg = sg;
+                if (m->im->last_frame != frame) m->im->last_frame = frame;
+                if (m->im->last_fence != fence) m->im->last_fence = fence;
+                *out_v = m->v; *out_s = m->s;
+                return 1;
+            }
+        }
+    }
+    if (g_tisbuf && atomic_load_explicit(&g_tisbuf[tid], memory_order_acquire)) return 0;
     uint32_t tver = use_memo ? atomic_load_explicit(&g_tver[tid], memory_order_acquire) : 0;
     uint32_t sver = (use_memo && sid) ? atomic_load_explicit(&g_sver[sid], memory_order_acquire) : 0;
-    if (use_memo && m->tid == tid && m->sid == sid && m->dim == dim && m->tver == tver && m->sver == sver && m->gen == gen &&
-        vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im)) {
-        if (m->im->last_frame != frame) m->im->last_frame = frame;
-        if (m->im->last_fence != fence) m->im->last_fence = fence;
-        *out_v = m->v; *out_s = m->s;
-        return 1;
-    }
     VkFormat fmt = VK_FORMAT_UNDEFINED;
     VkImageView v = vka_tex_id_view_samp_rec(tid, sid, cb, dim, 0, &fmt);
     if (!v) return 0;
@@ -1415,7 +1462,7 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
     if (use_memo) {
         const vmemo *vm = vm_slot(tid, dim);
         if (vm->id == tid && vm->dim == dim && vm->ver == tver && vm->gen == gen && vm->im && !in_fb(vm->im))
-            *m = (ismemo){tid, sid, dim, tver, sver, gen, vm->im, v, s, vm->stamp};
+            *m = (ismemo){tid, sid, dim, tver, sver, gen, rg, sg, vm->im, v, s, vm->stamp};
     }
     *out_v = v; *out_s = s;
     return 1;

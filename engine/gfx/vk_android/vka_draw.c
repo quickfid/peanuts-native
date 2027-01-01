@@ -1862,20 +1862,51 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
     return 1;
 }
 // Each stage's bindings, walked once a draw or dispatch (walk_all): the images first used are made from them (make_images), then set 0 is written from them (bind_sets)
-static struct { int n[VKA_NSTAGE], pool[VKA_NSTAGE], has_rw_img; char why[VKA_NSTAGE][200]; vka_res r[VKA_NSTAGE][VKA_DESC_MAX]; } g_wk;   // VKA_DESC_MAX; has_rw_img
+static struct {
+    int n[VKA_NSTAGE], pool[VKA_NSTAGE];
+    uint8_t all_mask, draw_mask, has_rw_img, has_writes, has_gmem_map, has_tex_img, has_float_tex, has_buf, any_pool_reads, has_walk_err;
+    char why[VKA_NSTAGE][200];
+    vka_res r[VKA_NSTAGE][VKA_DESC_MAX];
+} g_wk;   // VKA_DESC_MAX
 static void walk_all(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE]) {
     uint64_t t0_ = g_prof ? cntvct() : 0;
     vka_texu_elem = VKA_ENV("DM_VK_TEXU_ELEM", 1);   // see vka_bind.h (live, A/B)
     if (vka_rs_on()) memset(g_rsx, 0, sizeof g_rsx);   // (rs_fetch_fix sets it for the walk's draw or dispatch)
-    g_wk.has_rw_img = 0;
+    g_wk.all_mask = g_wk.draw_mask = 0;
+    g_wk.has_rw_img = g_wk.has_writes = g_wk.has_gmem_map = g_wk.has_tex_img = g_wk.has_float_tex = g_wk.has_buf = g_wk.any_pool_reads = g_wk.has_walk_err = 0;
     for (int st = 0; st < VKA_NSTAGE; st++) {
         vka_shader *s = sh[st]; g_wk.n[st] = 0; g_wk.pool[st] = 0; if (!s) continue;
-        g_wk.n[st] = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], VKA_DESC_MAX, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
-        // fast-path check for rp_begin storeOp guard
-        if (!g_wk.has_rw_img && !(st == 1 && d->rast_discard))
-            for (int i = 0; i < g_wk.n[st]; i++)
-                if (g_wk.r[st][i].what == VKA_R_IMG && (g_wk.r[st][i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && g_wk.r[st][i].tid > 0) { g_wk.has_rw_img = 1; break; }
-
+        int n = vka_walk(&d->b, st, s->e, s->b, s->lib->h->ssbo_align, V.sb_align, rd_cb, NULL, g_wk.r[st], VKA_DESC_MAX, &g_wk.pool[st], g_wk.why[st], sizeof g_wk.why[st]);
+        g_wk.n[st] = n;
+        int active_draw = !(st == 1 && d->rast_discard);
+        if (n < 0) {
+            if (active_draw) { g_wk.has_writes = 1; g_wk.has_walk_err = 1; g_wk.draw_mask |= (uint8_t)(1u << st); }
+            continue;
+        }
+        if (n > 0) {
+            g_wk.all_mask |= (uint8_t)(1u << st);
+            if (active_draw) g_wk.draw_mask |= (uint8_t)(1u << st);
+        }
+        if (g_wk.pool[st] & VKA_POOL_READS) {
+            g_wk.any_pool_reads = 1;
+            g_wk.all_mask |= (uint8_t)(1u << st);
+            if (active_draw) g_wk.draw_mask |= (uint8_t)(1u << st);
+        }
+        const vka_res *r = g_wk.r[st];
+        for (int i = 0; i < n; i++) {
+            uint8_t what = r[i].what;
+            if (what == VKA_R_TEX || what == VKA_R_IMG || what == VKA_R_TBUF) {
+                if (r[i].tid) {
+                    g_wk.has_tex_img = 1;
+                    if (!(r[i].dim & (DMSH_VK_DIM_SINT | DMSH_VK_DIM_UINT))) g_wk.has_float_tex = 1;
+                    if (active_draw && what == VKA_R_IMG && (r[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && r[i].tid > 0) g_wk.has_rw_img = 1;
+                }
+            } else if (active_draw) {
+                if (what == VKA_R_BUF) g_wk.has_buf = 1;
+                else if (what == VKA_R_GMEM_MAP) g_wk.has_gmem_map = 1;
+            }
+            if (active_draw && ((r[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) || what == VKA_R_GMEM_LOG)) g_wk.has_writes = 1;
+        }
     }
     if (g_prof) g_ps[0] += cntvct() - t0_;
 }
@@ -1925,9 +1956,9 @@ static void cs_img_alias_prep(const vka_shader *cs) {
 // retyped (vka_shader_tex_module, vka_pso.c pstate_fill) and their records ask for views of the integer class. From the walk (walk_all, just before); a stage whose module
 // the rewrite refuses keeps the class twins
 static void tex_masks(vka_shader *const sh[VKA_NSTAGE], uint64_t tu[5], uint64_t ts[5]) {
-    static const int st_of[] = {0, 1, 2, 3, 4, 6, 7};
-    for (size_t j = 0; j < sizeof st_of / sizeof *st_of; j++) {
-        int st = st_of[j]; vka_shader *s = sh[st]; if (!s) continue;
+    if (!g_wk.has_float_tex) return;
+    for (unsigned m = (unsigned)g_wk.all_mask & ~(1u << 5); m; m &= m - 1) {
+        int st = __builtin_ctz(m); vka_shader *s = sh[st]; if (!s) continue;
         int rg = vka_shader_tex_range(s); if (rg < 0 || rg >= 5) continue;
         vka_res *r = g_wk.r[st]; uint64_t um = 0, sm = 0, fm = 0, lo = (uint64_t)rg * DMSH_VK_STAGE_BINDINGS;
         for (int i = 0; i < g_wk.n[st]; i++) {
@@ -2075,9 +2106,9 @@ static int bind_sets(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], cons
     g_w.n = 0; g_bs_frame = vka_frame(); g_bs_fence = vka_fence_last();
     int any_pool = 0;
     uint64_t t1_ = g_prof ? cntvct() : 0;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
+    for (unsigned m = g_wk.draw_mask; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
         vka_shader *s = sh[st]; if (!s) continue;
-        if (st == 1 && d->rast_discard) continue;   // no fragments: its stage's records are not read (the layout keeps them unwritten: partially bound is not needed for push descriptors)
         int n = g_wk.n[st];
         if (n < 0) { static _Atomic int k; if (atomic_fetch_add(&k, 1) < 16) VRED("shader %016llx: %s; skipped", (unsigned long long)s->key, g_wk.why[st]); return 0; }
         any_pool |= g_wk.pool[st] & VKA_POOL_READS;   // not the dynamic handle arrays' bit
@@ -2125,15 +2156,16 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
 
 // Images first used by a draw (from the walk, walk_all), or remade with storage use (vka_tex_desc.c img_storage_upgrade): dry = only whether there is one
 static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry) {
-    int any = 0, tbuf_gw = vka_tex_gw_tbuf_pending(0, UINT64_MAX);   // (d is read: the tables below)
-    for (int st = 0; st < VKA_NSTAGE; st++) {
+    if (!g_wk.has_tex_img && !g_wk.any_pool_reads) return 0;
+    int any = 0, tbuf_gw = g_wk.has_tex_img ? vka_tex_gw_tbuf_pending(0, UINT64_MAX) : 0;   // (d is read: the tables below)
+    for (unsigned m = g_wk.all_mask; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
         if (!sh[st]) continue;
         const vka_res *r = g_wk.r[st];
         // single-pass image preparation over stage bindings
-        for (int i = 0; i < g_wk.n[st]; i++) {
+        if (g_wk.has_tex_img) for (int i = 0; i < g_wk.n[st]; i++) {
             if ((r[i].what != VKA_R_TEX && r[i].what != VKA_R_IMG) || !r[i].tid || r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) continue;
-            int is_buf = vka_tex_id_is_buffer(r[i].tid);
-            if (tbuf_gw && is_buf && r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && tbuf_img_gpu(r[i].tid, r[i].dim)) {
+            if (__builtin_expect(tbuf_gw, 0) && r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(r[i].tid) && tbuf_img_gpu(r[i].tid, r[i].dim)) {
                 if (r[i].what == VKA_R_TEX && tbuf_img_make(r[i].tid, r[i].dim, dry)) { any = 1; if (dry) return 1; }
             } else if (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))) {
                 any = 1; if (dry) return 1;
@@ -2233,30 +2265,29 @@ static uint8_t draw_img_alias_colors(vka_shader *const sh[VKA_NSTAGE], const vka
 
 // The draw writes memory: a storage buffer or image it writes, raw global stores (their write log), a geometry shader's claimed writes (from the walk, walk_all)
 static int draw_writes(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
-    if (sh[2] && sh[2]->gs_fx > 0) return 1;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        if (g_wk.n[st] < 0) return 1;   // failed resource walk may write
-        const vka_res *r = g_wk.r[st];
-        for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) || r[i].what == VKA_R_GMEM_LOG) return 1;   // read-only VKA_R_IMG does not write memory (vk_android_build.py sets DMSH_VK_BF_RW on OpImageWrite / atomics)
-    }
-    return 0;
+    (void)d;
+    return (sh[2] && sh[2]->gs_fx > 0) || g_wk.has_writes;
 }
 // After a game barrier taken inside the pass (vka_rp_game_barrier): this draw needs the pass ended first when it writes memory (earlier draws of the pass may read what it
 // overwrites), reads the texture pool directly (any texture, the pass's targets among them), or samples a texture whose image the pass draws into
 static int bar_hazard(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     if (draw_writes(sh, d)) return 1;
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        if ((g_wk.pool[st] & VKA_POOL_READS) || g_wk.n[st] < 0) return 1;   // pool bit only
+    if (g_wk.any_pool_reads) {
+        for (unsigned m = g_wk.draw_mask; m; m &= m - 1) if (g_wk.pool[__builtin_ctz(m)] & VKA_POOL_READS) return 1;
+    }
+    if (!g_wk.has_tex_img) return 0;
+    for (unsigned m = g_wk.draw_mask; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim)) return 1;
     }
     return 0;
 }
 static int depth_sampled(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
+    (void)sh; (void)d;
+    if (!g_wk.has_tex_img) return 0;
+    for (unsigned m = g_wk.draw_mask; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
         const vka_res *r = g_wk.r[st];
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_TBUF) && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) == 2) return 1;
     }
@@ -2286,16 +2317,15 @@ static void dloop_keep_note(const vka_shader *fs) {
 
 // When inline updates are deferred in UB: a draw with raw global memory access, or whose storage, vertex, index or indirect buffer overlaps UB, or whose overlapping UBO has an uncompleted opaque GPU write, ends the pass first
 static int ub_hazard(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int mesh, const p_draw *dw, const p_draw_idx *di, uint32_t mdi_n, uint32_t mdi_st) {   // bounded draw ranges
-    for (int st = 0; st < VKA_NSTAGE; st++) {
-        if (!sh[st] || (st == 1 && d->rast_discard)) continue;
-        if (g_wk.n[st] < 0) return 1;
+    (void)sh;
+    if (g_wk.has_walk_err) return 1;
+    if (g_wk.has_gmem_map) {
+        static int n_gm; if (n_gm++ < 8) VLOG("pass ended: a draw with raw global memory access while inline uniform updates are deferred (%d so far)", n_gm);
+        return 1;
+    }
+    if (g_wk.has_buf) for (unsigned m = g_wk.draw_mask; m; m &= m - 1) {
+        int st = __builtin_ctz(m);
         const vka_res *r = g_wk.r[st];
-        // Raw global memory (loads or stores through guest addresses, no descriptor: the address table is bound) could read or write the range of a deferred update, which is only
-        // in guest RAM at the pass end: its addresses are not known here, so such a draw ends the pass first
-        for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_GMEM_MAP) {
-            static int n_gm; if (n_gm++ < 8) VLOG("pass ended: a draw with raw global memory access while inline uniform updates are deferred (%d so far)", n_gm);
-            return 1;
-        }
         for (int i = 0; i < g_wk.n[st]; i++) {
             if (r[i].what != VKA_R_BUF) continue;
             if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) {

@@ -1067,7 +1067,7 @@ public final class GamePage {
                 TextView head = headOf(v);
                 if (head != null) { heading = text(head); afterCard = false; continue; }   // Advanced's label with Show / Hide
                 if (v instanceof Button) {
-                    if (reset == null && "Reset to defaults".contentEquals(((Button) v).getText())) reset = v;
+                    if (reset == null && "Reset to defaults".contentEquals(Ru.orig((Button) v))) reset = v;
                     continue;
                 }
                 if (v instanceof TextView) {
@@ -1429,7 +1429,7 @@ public final class GamePage {
         return out;
     }
 
-    private static String text(View v) { return v instanceof TextView ? String.valueOf(((TextView) v).getText()).trim() : null; }
+    private static String text(View v) { return v instanceof TextView ? String.valueOf(Ru.orig((TextView) v)).trim() : null; }
 
     /** A row of a label over Show / Hide (upstream's folded Advanced): its label */
     private static TextView headOf(View v) {

@@ -803,6 +803,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         env.add("DM_VK_GPL_OPT=" + (Prefs.gplOpt(this, id) ? 1 : 0));   // Game settings › Background GPL optimization (an env.txt or Extra environment line comes later and wins)
         if (Prefs.uboVec(this, id)) env.add("DM_VK_UBO_VEC=1");   // Game settings › Uniform vec4 loads (PR #4312)
         if (Prefs.adpfEff(this, id)) env.add("DM_VK_ADPF_EFF=1");   // Game settings › ADPF power efficiency (Android 15+ API 35)
+        if (Prefs.nativeOne(this, id)) env.add("DM_VK_NATIVE_ONE=1");   // Game settings › Native 1x fragment scale (PR #3384)
+        if (Prefs.tfDirect(this, id)) env.add("DM_VK_TF_DIRECT=1");   // Game settings › Direct transform feedback (PR #3385)
+        int audioVol = Prefs.audioVolume(this);
+        if (audioVol < 100) env.add("DM_AUDIO_VOLUME=" + audioVol);   // Settings / in-game panel › Game volume (PR #1340/#1341)
         if (Prefs.ramSaver(this, id)) { env.add("DM_MEM_FILEBACK=1"); env.add("DM_MEM_FILEBACK_KINDS=shader,texture"); }   // Game settings › RAM saver: texture pools in a file in TMPDIR, the cache folder (vka_mem.c "File-backed pools"); lines of env.txt or the game's own come later and win
         String padMap = Prefs.padMap(this, id);   // Button mapping (Game settings, Settings): wins over the label swap's A/B for the buttons it names
         if (!padMap.isEmpty()) env.add("DM_PAD_MAP=" + padMap);

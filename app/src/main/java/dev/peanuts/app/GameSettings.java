@@ -337,6 +337,10 @@ final class GameSettings {
                 .says("On (DM_VK_UBO_VEC=1): batches constant-component UBO reads into vec4 loads", "Off: standard scalar UBO loads"));
         advanced.add(new Ui.Setting(a, "🔋", "ADPF power efficiency", null).toggle(a, Prefs.adpfEff(a, id), (b, on) -> Prefs.adpfEff(a, id, on))
                 .says("On (DM_VK_ADPF_EFF=1): prefers lower clocks and cooler thermals on Android 15+", "Off: standard ADPF performance boost"));
+        advanced.add(new Ui.Setting(a, "🎯", "Native 1x fragment scale", null).toggle(a, Prefs.nativeOne(a, id), (b, on) -> Prefs.nativeOne(a, id, on))
+                .says("On (DM_VK_NATIVE_ONE=1): folds fragment render_scale loads to 1.0 at 1x (locks live scale to 1x)", "Off: dynamic render_scale reads (live scale works)"));
+        advanced.add(new Ui.Setting(a, "🚀", "Direct transform feedback", null).toggle(a, Prefs.tfDirect(a, id), (b, on) -> Prefs.tfDirect(a, id, on))
+                .says("On (DM_VK_TF_DIRECT=1): avoids staging copies for eligible transform feedback", "Off: standard staged transform feedback"));
         advanced.add(new Ui.Setting(a, "💾", "RAM saver", null).toggle(a, Prefs.ramSaver(a, id), (b, on) -> Prefs.ramSaver(a, id, on))
                 .says("Texture data in a file: needs GBs free", "Texture data in compressed RAM"));
         advanced.add(new Ui.Setting(a, "⚡", "Use fast cores", null).toggle(a, Prefs.pinThreads(a, id), (b, on) -> Prefs.pinThreads(a, id, on))

@@ -79,6 +79,8 @@ public final class GameHelp {
         m.put("Background GPL optimization", "Rebuilds linked GPL pipelines in the background. Turn off on Turnip for lower watts, cooler SoC, fewer cache writes and no compile queue stalls.");
         m.put("Uniform vec4 loads", "Rewrites dynamic-offset UBO scalar reads into vec4 loads at module load (DM_VK_UBO_VEC=1). Reduces GPU time and watts on Turnip in shader-heavy games.");
         m.put("ADPF power efficiency", "Asks Android 15+ ADPF to prefer power efficiency over aggressive boosts (DM_VK_ADPF_EFF=1). May lower heat and watts on stable frame-rate games.");
+        m.put("Native 1x fragment scale", "Specializes fragment shaders at 1x resolution by folding render_scale reads to 1.0 (DM_VK_NATIVE_ONE=1). Saves GPU time in full-res passes; disables live resolution scale changes while active.");
+        m.put("Direct transform feedback", "Binds eligible transform feedback outputs directly without staging buffer copies (DM_VK_TF_DIRECT=1). Cuts GPU barrier and copy time in games using transform-feedback skinning.");
         m.put("RAM saver", "Keeps texture data in a file instead of compressed memory. Needs gigabytes free.");
         m.put("Use fast cores", "Keeps the game's busiest threads off the small cores. Faster, and a little warmer.");
         m.put("Pause on return", "When you come back to the game from another app, it waits paused until a tap.");

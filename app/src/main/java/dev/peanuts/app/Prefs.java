@@ -609,6 +609,22 @@ public final class Prefs {
     /** Game settings › ADPF power efficiency (DM_VK_ADPF_EFF=1, Android 15+ API 35): hints the platform ADPF session to prefer power efficiency over aggressive boosts. Off by default */
     static boolean adpfEff(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_adpf_eff", titleId), false); }
     static void adpfEff(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_adpf_eff", titleId), on).commit(); }
+    /** Game settings › Native 1x fragment scale (DM_VK_NATIVE_ONE=1, PR #3384): folds fragment render_scale reads to 1.0 when running at 1x. Off by default */
+    static boolean nativeOne(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_native_one", titleId), false); }
+    static void nativeOne(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_native_one", titleId), on).commit(); }
+    /** Game settings › Direct transform feedback (DM_VK_TF_DIRECT=1, PR #3385): binds eligible transform feedback captures directly without staging copies. Off by default */
+    static boolean tfDirect(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_tf_direct", titleId), false); }
+    static void tfDirect(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_tf_direct", titleId), on).commit(); }
+    /** App-level game audio volume (DM_AUDIO_VOLUME=0..100 in 10% steps; default 100 = full, 0 = Mute) */
+    static final String[] AUDIO_VOL_NAMES = {"Mute", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"};
+    static int audioVolume(Context c) {
+        int v = of(c).getInt("audio_volume", 100);
+        return v < 0 ? 0 : Math.min(v, 100);
+    }
+    static void audioVolume(Context c, int pct) {
+        of(c).edit().putInt("audio_volume", Math.max(0, Math.min(pct, 100))).apply();
+    }
+    static int audioVolumeStep(Context c) { return Math.min(10, Math.max(0, (audioVolume(c) + 5) / 10)); }
     /**
      * RAM saver (per game, off by default; from Anka Native, NOTICE.md): DM_MEM_FILEBACK=1 with DM_MEM_FILEBACK_KINDS=shader,texture for the host (shader-code pools are
      * file-backed for every game by default; this adds the texture kind), so the game's large write-once texture pools live in a file in the app's cache folder instead of anonymous memory: clean file pages the kernel drops instead of compressing them into

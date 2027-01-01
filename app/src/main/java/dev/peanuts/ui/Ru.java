@@ -466,6 +466,7 @@ public final class Ru {
         p("Instanced draws", "Инстансинг отрисовки");
         p("Classic render passes", "Классические рендер-проходы");
         p("Background pipelines", "Фоновая компиляция шейдеров");
+        p("Background GPL optimization", "Фоновая оптимизация шейдеров (GPL)");
         p("RAM saver", "Экономия ОЗУ");
         p("Pause on return", "Пауза при возврате");
         p("Advanced switches", "Расширенные переключатели");
@@ -647,6 +648,7 @@ public final class Ru {
         p("The highest frame rate this game runs at. A lower cap saves battery and keeps the device cooler. It changes at once in a running game.", "Ограничение FPS для этой игры. Снижение лимита уменьшает нагрев и расход. Применяется на лету.");
         p("Draws the game's picture at a multiple of the size it asks for. Above 1x is sharper and heavier, below 1x is lighter. From the next start.", "Масштаб разрешения рендера для этой игры. Применяется со следующего запуска.");
         p("Makes the game's pipelines in the background: a short pop-in instead of a stutter.", "Компилирует шейдеры в фоне: вместо фриза объект может появиться на долю секунды позже.");
+        p("Rebuilds linked GPL pipelines in the background. Turn off on Turnip for lower watts, cooler SoC, fewer cache writes and no compile queue stalls.", "Пересобирает слинкованные GPL-шейдеры в фоне. Выключите на Turnip: меньше нагрев и ватты, нет очередей компиляции и лишних записей кэша без потери FPS.");
         p("Keeps texture data in a file instead of compressed memory. Needs gigabytes free.", "Хранит часть текстур на диске вместо ОЗУ. Требует несколько ГБ свободного места.");
         p("When you come back to the game from another app, it waits paused until a tap.", "При возврате из другого приложения игра остаётся на паузе до касания.");
         p("Sends the newest log of a run of this game, for a bug report.", "Отправить/сохранить последний лог запуска этой игры.");
@@ -745,6 +747,8 @@ public final class Ru {
         p("Dynamic rendering", "Динамический рендеринг");
         p("A short pop-in, not a stutter", "Кратковременное появление объекта вместо фриза");
         p("Made when first drawn: may stutter", "Компиляция при первом показе: возможны фризы");
+        p("Rebuilds GPL pipelines in the background: may warm the phone and delay new pipelines", "Пересобирает GPL-шейдеры в фоне: может греть SoC и задерживать новые шейдеры");
+        p("Off (DM_VK_GPL_OPT=0): cooler, lower watts, no compile stalls or extra cache writes", "Выкл (DM_VK_GPL_OPT=0): ниже нагрев и ватты, без задержек и лишних записей кэша");
         p("Texture data in a file: needs GBs free", "Текстуры в файле на диске: нужны свободные ГБ");
         p("Texture data in compressed RAM", "Текстуры в сжатой ОЗУ");
         p("Busy threads off the small cores", "Тяжёлые потоки не уходят на малые ядра");

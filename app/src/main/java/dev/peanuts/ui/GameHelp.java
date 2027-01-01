@@ -76,6 +76,7 @@ public final class GameHelp {
         m.put("Instanced draws", "Draws repeated meshes as one: less work for the GPU. For testing.");
         m.put("Classic render passes", "Render passes as before dynamic rendering: less work on the CPU with Qualcomm's driver. For testing.");
         m.put("Background pipelines", "Makes the game's pipelines in the background: a short pop-in instead of a stutter.");
+        m.put("Background GPL optimization", "Rebuilds linked GPL pipelines in the background. Turn off on Turnip for lower watts, cooler SoC, fewer cache writes and no compile queue stalls.");
         m.put("RAM saver", "Keeps texture data in a file instead of compressed memory. Needs gigabytes free.");
         m.put("Use fast cores", "Keeps the game's busiest threads off the small cores. Faster, and a little warmer.");
         m.put("Pause on return", "When you come back to the game from another app, it waits paused until a tap.");

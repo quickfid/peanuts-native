@@ -331,6 +331,8 @@ final class GameSettings {
         Ui.Setting pso = new Ui.Setting(a, "🧵", "Background pipelines", null).toggle(a, Prefs.psoAsync(a, id), (b, on) -> { Prefs.psoAsync(a, id, on); refresh[0].run(); })
                 .says("A short pop-in, not a stutter", "Made when first drawn: may stutter");
         advanced.add(track(recRows, Recommend.PSO_ASYNC, pso));
+        advanced.add(new Ui.Setting(a, "🛠️", "Background GPL optimization", null).toggle(a, Prefs.gplOpt(a, id), (b, on) -> Prefs.gplOpt(a, id, on))
+                .says("Rebuilds GPL pipelines in the background: may warm the phone and delay new pipelines", "Off (DM_VK_GPL_OPT=0): cooler, lower watts, no compile stalls or extra cache writes"));
         advanced.add(new Ui.Setting(a, "💾", "RAM saver", null).toggle(a, Prefs.ramSaver(a, id), (b, on) -> Prefs.ramSaver(a, id, on))
                 .says("Texture data in a file: needs GBs free", "Texture data in compressed RAM"));
         advanced.add(new Ui.Setting(a, "⚡", "Use fast cores", null).toggle(a, Prefs.pinThreads(a, id), (b, on) -> Prefs.pinThreads(a, id, on))

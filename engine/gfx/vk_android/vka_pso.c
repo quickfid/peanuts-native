@@ -48,7 +48,7 @@ static void *km_get(kmap *m, const void *key, uint64_t h) {
     if (!m->cap) return NULL;
     for (size_t i = h & (m->cap - 1);; i = (i + 1) & (m->cap - 1)) { if (!m->e[i].key) return NULL; if (m->e[i].h == h && !memcmp(m->e[i].key, key, m->klen)) return m->e[i].val; }
 }
-static void km_put(kmap *m, const void *key, uint64_t h, void *val) {
+static void *km_put(kmap *m, const void *key, uint64_t h, void *val) {
     if (2 * (m->n + 1) > m->cap) {
         size_t nc = m->cap ? 2 * m->cap : 256; ment *n = calloc(nc, sizeof *n);
         for (size_t i = 0; i < m->cap; i++) if (m->e[i].key) { size_t j = m->e[i].h & (nc - 1); while (n[j].key) j = (j + 1) & (nc - 1); n[j] = m->e[i]; }
@@ -57,6 +57,7 @@ static void km_put(kmap *m, const void *key, uint64_t h, void *val) {
     size_t j = h & (m->cap - 1); while (m->e[j].key) j = (j + 1) & (m->cap - 1);
     void *k = malloc(m->klen); memcpy(k, key, m->klen);
     m->e[j] = (ment){h, k, val}; m->n++;
+    return k;
 }
 // The value slot of key, to change an entry in place (NULL: not in the map)
 static void **km_slot(kmap *m, const void *key, uint64_t h) {
@@ -461,7 +462,7 @@ void vka_pso_waits(uint64_t *save_ns, uint64_t *pw_wait_ns) { if (save_ns) *save
 // ---------- Graphics pipelines ----------
 // The map's value: the pipeline (VK_NULL_HANDLE = failed, its draws skipped), whether it is a fast-linked one, and whether a thread is still making it (busy: the frame path
 // waits for that thread instead of making it a second time). p and linked change in place when the optimized pipeline replaces the linked one
-typedef struct gval { VkPipeline p; uint8_t linked, busy, pw; pid_t tid; uint64_t swh; } gval;   // pw, tid: a prewarm thread is making it (busy), that thread (busy_wait); swh, the list record it was made from (sw_used)
+typedef struct gval { VkPipeline p; uint8_t linked, busy, pw; pid_t tid; uint64_t swh; const void *key; } gval;   // pw, tid: a prewarm thread is making it (busy), that thread (busy_wait); swh, the list record it was made from (sw_used); key: immutable g_gfx map key
 typedef struct { vka_shader *sh[VKA_NSTAGE]; VkPipelineLayout layout; vka_gkey k; } gkey_full;   // (sh[5], compute, stays NULL)
 static kmap g_gfx = {.klen = sizeof(gkey_full)};
 static pthread_cond_t g_busy_cv = PTHREAD_COND_INITIALIZER;
@@ -2561,7 +2562,7 @@ static gval *gfx_obtain(const gkey_full *fk, uint64_t h, size_t len, vka_shader 
         return g;
     }
     g = calloc(1, sizeof *g); if (!g) { pthread_mutex_unlock(&g_mu); return NULL; }   // (out of memory: no pipeline, the draw is skipped)
-    g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; km_put(&g_gfx, fk, h, g);
+    g->busy = 1; g->pw = (uint8_t)(prewarm != 0); g->tid = prewarm ? gettid() : 0; g->key = km_put(&g_gfx, fk, h, g);
     if (prewarm) g->swh = t_sw_h;   // the record it is made from (Smoother next start)
     pthread_mutex_unlock(&g_mu);
     uint64_t t_make = now_ns();
@@ -2694,18 +2695,30 @@ static inline VkPipeline gval_use(gval *g) {
     if (!p && __atomic_load_n(&g->busy, __ATOMIC_ACQUIRE)) { atomic_fetch_add_explicit(&g_as_skips, 1, memory_order_relaxed); g_last_pending = 1; }   // g_last_pending
     return p;
 }
+static struct { uint64_t h; size_t len; const void *key; gval *g; } g_pfc[512];   // replay-thread lock-free L1D cache of ready graphics pipelines (16 KB)
 static gval *last_g;   // at file scope (was vka_gfx_pipeline's own): vka_gfx_pipeline_now makes the entry of the last lookup
 VkPipeline vka_gfx_pipeline(vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
     static gkey_full fk, last;
+    static size_t last_len;
+    _Static_assert(offsetof(gkey_full, layout) == sizeof(fk.sh) && offsetof(gkey_full, k) == sizeof(fk.sh) + sizeof(fk.layout), "no padding before gkey_full.k");
     // With vertex input dynamic state the key's static vertex input (va, vb: two thirds of it) stays zero: only what comes before it is hashed and compared with the
     // previous draw's key (draws in a row often share their pipeline). The entry's pipeline is read at each draw: the optimized one replaces a linked one in place
     size_t len = k->vin_static ? sizeof fk : offsetof(gkey_full, k.va);
-    memset(&fk, 0, len);   // (the rest stays zero: vin_static is the device's, the same for every key)
+    // [len..sizeof fk) stays zero because vin_static is fixed for the device and fk is static zero-initialized
     memcpy(fk.sh, sh, sizeof fk.sh); fk.layout = lay->layout; memcpy(&fk.k, k, len - offsetof(gkey_full, k));
-    if (last_g && !memcmp(&fk, &last, len)) return gval_use(last_g);
+    if (last_g && last_len == len && !memcmp(&fk, &last, len)) return gval_use(last_g);
+    uint64_t h = fnv(&fk, len, 1469598103934665603ull);
+    size_t slot = (h ^ (h >> 16)) & 511u;
+    if (g_pfc[slot].h == h && g_pfc[slot].len == len && g_pfc[slot].g && !memcmp(&fk, g_pfc[slot].key, len)) {
+        memcpy(&last, &fk, len); last_len = len; last_g = g_pfc[slot].g;
+        return gval_use(last_g);
+    }
     int made;
-    gval *g = gfx_obtain(&fk, fnv(&fk, len, 1469598103934665603ull), len, sh, lay, k, 0, &made);
-    memcpy(&last, &fk, len); last_g = g;
+    gval *g = gfx_obtain(&fk, h, len, sh, lay, k, 0, &made);
+    memcpy(&last, &fk, len); last_len = len; last_g = g;
+    if (g && g->key && !__atomic_load_n(&g->busy, __ATOMIC_ACQUIRE)) {
+        g_pfc[slot].h = h; g_pfc[slot].len = len; g_pfc[slot].key = g->key; g_pfc[slot].g = g;
+    }
     return gval_use(g);
 }
 // the pipeline of the last vka_gfx_pipeline call made now, on the frame path, when that call returned none because a background thread is to make it

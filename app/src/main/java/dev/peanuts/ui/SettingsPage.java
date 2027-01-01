@@ -522,7 +522,7 @@ public final class SettingsPage {
         String heading = null;
         for (int i = 0; i < content.getChildCount(); i++) {
             View v = content.getChildAt(i);
-            if (v instanceof TextView && v.isAccessibilityHeading()) { heading = String.valueOf(((TextView) v).getText()).trim(); continue; }
+            if (v instanceof TextView && v.isAccessibilityHeading()) { heading = String.valueOf(Ru.orig((TextView) v)).trim(); continue; }
             if (!(v instanceof LinearLayout) || ((LinearLayout) v).getOrientation() != LinearLayout.VERTICAL) continue;   // the header (a row), the hint line
             LinearLayout card = (LinearLayout) v;
             List<View> kids = new ArrayList<>();

@@ -86,12 +86,12 @@ public class Sheet extends AlertDialog.Builder {
 
     @Override public Sheet setTitle(CharSequence t) { title = t; return this; }
     @Override public Sheet setTitle(int res) { return setTitle(getContext().getText(res)); }
-    @Override public Sheet setMessage(CharSequence m) { message = m; return this; }
+    @Override public Sheet setMessage(CharSequence m) { message = Ru.t(m); return this; }
     @Override public Sheet setMessage(int res) { return setMessage(getContext().getText(res)); }
     @Override public Sheet setView(View v) { view = v; return this; }
     @Override public Sheet setOnKeyListener(DialogInterface.OnKeyListener l) { keys = l; return this; }
 
-    @Override public Sheet setPositiveButton(CharSequence s, DialogInterface.OnClickListener l) { buttons = true; super.setPositiveButton(Ru.t(s), Feel.confirm(l)); return this; }
+    @Override public Sheet setPositiveButton(CharSequence s, DialogInterface.OnClickListener l) { buttons = true; s = Ru.t(s); super.setPositiveButton(s, Feel.confirm(l)); return this; }
     @Override public Sheet setPositiveButton(int res, DialogInterface.OnClickListener l) { return setPositiveButton(getContext().getText(res), l); }
     @Override public Sheet setNegativeButton(CharSequence s, DialogInterface.OnClickListener l) { buttons = true; super.setNegativeButton(Ru.t(s), l); return this; }
     @Override public Sheet setNegativeButton(int res, DialogInterface.OnClickListener l) { return setNegativeButton(getContext().getText(res), l); }
@@ -126,10 +126,10 @@ public class Sheet extends AlertDialog.Builder {
             laid = new TextView[2];
             if (hasTitle) super.setCustomTitle(head = titleLine(c, laid[0] = titleView(c, Ru.t(title), list)));
             boolean scrolls = view instanceof ScrollView || view instanceof AbsListView;   // a view that scrolls itself is not put in a second scroll
-            if (message != null && (list || scrolls)) super.setMessage(Ru.t(message));   // with a list Android shows the message alone, as it always did
+            if (message != null && (list || scrolls)) super.setMessage(message);   // with a list Android shows the message alone, as it always did
             else if (message != null || view != null) {
                 Body body = view instanceof Body && message == null ? (Body) view : new Body(c);
-                if (message != null) laid[1] = body.text(Ru.t(message));
+                if (message != null) laid[1] = body.text(message);
                 if (view != null && view != body) body.group(view);
                 view = body;
             }

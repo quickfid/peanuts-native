@@ -29,6 +29,9 @@
 #include <time.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sched.h>
+#endif
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 // Suspend (gpb_drain, the app going to the background): the prewarm and optimizer threads stop between pipelines until the game submits again (vka_pso_pause(0) at the next
@@ -36,6 +39,33 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic int g_pso_paused;
 void vka_pso_pause(int on) { atomic_store(&g_pso_paused, on != 0); }
 static void pause_point(void) { while (atomic_load_explicit(&g_pso_paused, memory_order_relaxed)) usleep(100000); }
+#ifdef __linux__
+static long pso_cpu_max_khz(int c) {
+    char path[96]; snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", c);
+    FILE *f = fopen(path, "r"); long v = 0; if (f) { if (fscanf(f, "%ld", &v) != 1) v = 0; fclose(f); }
+    return v;
+}
+static cpu_set_t g_little_mask;
+static int g_little_have;
+static void vka_little_init(void) {
+    int n = (int)sysconf(_SC_NPROCESSORS_CONF);
+    if (n <= 0) return;
+    if (n > CPU_SETSIZE) n = CPU_SETSIZE;
+    long top = 0;
+    for (int c = 0; c < n; c++) { long k = pso_cpu_max_khz(c); if (k > top) top = k; }
+    if (!top) return;
+    CPU_ZERO(&g_little_mask);
+    for (int c = 0; c < n; c++) { long k = pso_cpu_max_khz(c); if (k > 0 && k * 4 < top * 3) CPU_SET(c, &g_little_mask); }
+    g_little_have = CPU_COUNT(&g_little_mask) > 0;
+}
+static void vka_pin_little(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, vka_little_init);
+    if (g_little_have) (void)sched_setaffinity(0, sizeof g_little_mask, &g_little_mask);
+}
+#else
+static void vka_pin_little(void) {}
+#endif
 // The keys' hash, 8 bytes a step: the draw path hashes a pipeline key (about 1 KB) per draw, and FNV a byte at a time took 1 us of it on the Adreno 840 phone's cores
 static inline uint64_t fnv(const void *p, size_t n, uint64_t h) { return vka_pw_fnv(p, n, h); }
 _Static_assert(VKA_PW_TOPO_MAX == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST && VKA_PW_POLY_MAX == VK_POLYGON_MODE_POINT && VKA_PW_LOGIC_MAX == VK_LOGIC_OP_SET
@@ -365,8 +395,11 @@ static void save_now(void) {
 }
 static void *saver_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-pcache"); vka_fp_host("vk-pcache");
+    setpriority(PRIO_PROCESS, 0, 10);
+    vka_pin_little();
     for (;;) {
         pthread_mutex_lock(&g_sv_mu); while (!g_sv_want) pthread_cond_wait(&g_sv_cv, &g_sv_mu); g_sv_want = 0; pthread_mutex_unlock(&g_sv_mu);
+        vka_pin_little();
         pthread_mutex_lock(&g_save_mu); save_now(); pthread_mutex_unlock(&g_save_mu);
     }
     return NULL;
@@ -1100,12 +1133,14 @@ static void *opt_main(void *a) {
     // the priority of the thread that queued its first job: nice 10 when that was an asynchronous thread, but the replay thread's -8 without DM_VK_PSO_ASYNC (the default),
     // so every optimized compile (60-130 ms each on Turnip) competed with the recording and the game's threads for a core
     setpriority(PRIO_PROCESS, 0, 10);
+    vka_pin_little();
     for (;;) {
         pause_point();
         pthread_mutex_lock(&g_opt_mu);
         while (!g_opt_head) pthread_cond_wait(&g_opt_cv, &g_opt_mu);
         opt_job *j = g_opt_head; g_opt_head = j->next; if (!g_opt_head) g_opt_tail = &g_opt_head;
         pthread_mutex_unlock(&g_opt_mu);
+        vka_pin_little();
         const vka_shader *pre = j->sh[7] ? j->sh[7] : j->sh[0];
         uint64_t key = pre ? pre->key : (j->sh[1] ? j->sh[1]->key : 0);
         while (atomic_load(&g_as_depth) > 0) { usleep(2000); pause_point(); }   // not while a draw waits for its pipeline (Turnip compiles one at a time)
@@ -1821,6 +1856,7 @@ static int cw_cmp(const void *a, const void *b) { uint64_t x = ((const cw_item *
 static void *cw_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "vk-cswarm"); vka_fp_host("vk-cswarm");
     setpriority(PRIO_PROCESS, 0, 10);
+    vka_pin_little();
     while (atomic_load(&g_pw_running) > 0 || atomic_load(&g_pp_busy)) usleep(200000);   // the prewarm list and pp_prepare first (its compute records are what the game met; the startup wait is theirs)
     int cap = (int)VKA_ENV_OPT("DM_VK_CS_WARM", "max", 256); if (cap < 1) return NULL;
     uint64_t *keys = malloc((size_t)cap * sizeof *keys); cw_item *it = malloc((size_t)cap * sizeof *it);

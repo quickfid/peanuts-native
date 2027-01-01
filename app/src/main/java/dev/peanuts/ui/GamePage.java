@@ -1174,7 +1174,7 @@ public final class GamePage {
             android.widget.Switch sw = toggle(row);
             values.put(title, v != null && v.getVisibility() == View.VISIBLE ? String.valueOf(v.getText()) : "");
             if (sw != null) switches.put(title, sw.isChecked());
-            String icon = GameAreas.icon(p, title, v == null ? null : v.getText(), sw == null ? null : sw.isChecked());
+            String icon = GameAreas.icon(p, title, v == null ? null : Ru.orig(v), sw == null ? null : sw.isChecked());
             if (icon != null && ((LinearLayout) row).getChildAt(0) instanceof TextView) Icons.tile((TextView) ((LinearLayout) row).getChildAt(0), icon);
             return true;
         }
@@ -1204,7 +1204,7 @@ public final class GamePage {
                 placeOf.put(v, new String[] {t, area});
                 TextView val = value(v);
                 android.widget.Switch sw = toggle(v);
-                String icon = GameAreas.icon(p, t, val == null ? null : val.getText(), sw == null ? null : sw.isChecked());
+                String icon = GameAreas.icon(p, t, val == null ? null : Ru.orig(val), sw == null ? null : sw.isChecked());
                 if (icon == null && area.equals(GameAreas.COMPANION) && String.valueOf(tileText(v)).startsWith("⚠")) icon = "warning";   // the pack's notice: its title is a sentence
                 if (icon != null && ((LinearLayout) v).getChildAt(0) instanceof TextView) Icons.tile((TextView) ((LinearLayout) v).getChildAt(0), icon);
                 return;

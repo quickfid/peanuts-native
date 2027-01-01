@@ -95,6 +95,18 @@ jobs:
           set -euo pipefail
           zsh scripts/ondevice-stage.sh "${RUNNER_TEMP}/packwork" all
 
+      - name: Restore persistent debug keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${KEYSTORE_B64:-}" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | head -n 6
+          fi
+
       - name: Build full Peanuts Native APK
         env:
           APP_ID: ${{ inputs.app_id || 'peanutsdev' }}

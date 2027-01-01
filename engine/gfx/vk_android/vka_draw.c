@@ -3760,11 +3760,17 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     draw_st c = {.d = d, .rt = rt, .has_rt = has_rt, .sc = sc, .has_sc = has_sc, .dw = dw, .di = di, .mdi = mdi, .mdi_n = mdi_n, .mdi_st = mdi_st, .sh = sh, .dwc = &dwc, .dic = &dic};
     if (!draw_shaders(&c) || !draw_topology(&c)) return;
     PT(1);
-    // The last draw's shaders' layout (layouts live as long as the device): the layout table's lock and hash a draw
-    static vka_shader *lsh[VKA_NSTAGE]; static vka_layout llay; static int lok;
+    // Replay-thread direct-mapped lock-free layout cache (layouts live as long as the device): avoids g_mu lock and skey hashing on shader switches
+    static struct { vka_shader *sh[VKA_NSTAGE]; vka_layout lay; uint8_t ok; } g_layc[128];
+    uint64_t lh = ((uintptr_t)sh[0] * 0x9e3779b97f4a7c15ull) ^ ((uintptr_t)sh[1] * 0xbf58476d1ce4e5b9ull) ^
+                  ((uintptr_t)sh[2] * 0x94d049bb133111ebull) ^ ((uintptr_t)sh[3] ^ (uintptr_t)sh[4] ^ (uintptr_t)sh[6] ^ (uintptr_t)sh[7]);
+    unsigned li = (unsigned)((lh ^ (lh >> 32) ^ (lh >> 16)) & 127u);
     vka_layout lay;
-    if (lok && !memcmp(lsh, sh, sizeof lsh)) lay = llay;
-    else { lok = 0; if (!vka_layout_of(sh, 0, &lay)) SKIP("draw skipped: no pipeline layout"); memcpy(lsh, sh, sizeof lsh); llay = lay; lok = 1; }
+    if (g_layc[li].ok && !memcmp(g_layc[li].sh, sh, sizeof g_layc[li].sh)) lay = g_layc[li].lay;
+    else {
+        if (!vka_layout_of(sh, 0, &lay)) SKIP("draw skipped: no pipeline layout");
+        memcpy(g_layc[li].sh, sh, sizeof g_layc[li].sh); g_layc[li].lay = lay; g_layc[li].ok = 1;
+    }
     // Images first used by this draw are made (cleared or uploaded) outside the render pass, then the pass opens over the bound targets
     PT(2);
     walk_all(d, sh);

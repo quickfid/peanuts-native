@@ -410,7 +410,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         timedDown = want;
     }
 
-    @Override protected void onDetachedFromWindow() { stopTimed(); super.onDetachedFromWindow(); }
+    @Override protected void onDetachedFromWindow() { stopTimed(); removeCallbacks(stickDrawFlush); stickDrawPending = false; super.onDetachedFromWindow(); }
 
     /** Home or Capture under a touch (the nearest within 1.2 radii), or a timed button it is on and on no other control more; -1 for none */
     private int ownHit(float x, float y) {
@@ -1396,7 +1396,30 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (e.getActionMasked() == MotionEvent.ACTION_UP && onTap != null) onTap.run();
             return true;
         }
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e);
         return play(e);
+    }
+
+    // Visual-only stick redraw throttle during live play (NEVER delays Native.touch2 input):
+    // skips redraws for undrawn Swipe sticks and caps continuous knob redraws at ~30 Hz (33 ms)
+    private static final long STICK_DRAW_MS = 33L;
+    private long lastStickDrawMs;
+    private boolean stickDrawPending;
+    private final Runnable stickDrawFlush = () -> {
+        stickDrawPending = false;
+        lastStickDrawMs = android.os.SystemClock.uptimeMillis();
+        invalidate();
+    };
+    private void invalidateNow() {
+        if (stickDrawPending) { removeCallbacks(stickDrawFlush); stickDrawPending = false; }
+        lastStickDrawMs = android.os.SystemClock.uptimeMillis();
+        invalidate();
+    }
+    private void scheduleStickDraw() {
+        long now = android.os.SystemClock.uptimeMillis();
+        long rem = STICK_DRAW_MS - (now - lastStickDrawMs);
+        if (rem <= 0) invalidateNow();
+        else if (!stickDrawPending) { stickDrawPending = true; postDelayed(stickDrawFlush, rem); }
     }
 
     /** A touch while the controls play: over a game, on the preview and in the editor's Try */
@@ -1501,7 +1524,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         if (host) Native.touchControlsState(pressed, sticks);
         else tried.state(pressed, sticks);
         Arrays.fill(pressed, nHost, ALL, 0);   // the parked buttons, which are not drawn
-        boolean changed = s0 != sticks[0] || s1 != sticks[1] || s2 != sticks[2] || s3 != sticks[3], tick = false;
+        boolean lChg = s0 != sticks[0] || s1 != sticks[1], rChg = s2 != sticks[2] || s3 != sticks[3];
+        boolean btnChanged = false, tick = false;
         for (int s = 0; s < 2; s++) {   // a floated stick's first tilt past 0.3, as the host has it: the log says each mode works
             if (floatId[s] < 0) { tiltSaid[s] = false; continue; }
             if (tiltSaid[s] || Math.hypot(sticks[2 * s], sticks[2 * s + 1]) <= 0.3) continue;
@@ -1509,12 +1533,21 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             note(String.format(java.util.Locale.ROOT, "on-screen controls: %s stick (%s) tilted %.2f %.2f", s == 1 ? "right" : "left", StickFloat.MODES[smode[s]], sticks[2 * s], sticks[2 * s + 1]));
         }
         for (int i = 0; i < n; i++) {
-            if (pressed[i] != prev[i]) changed = true;
+            if (pressed[i] != prev[i]) btnChanged = true;
             if ((pressed[i] & ~prev[i]) != 0) tick = true;
             prev[i] = pressed[i];
         }
         if (tick && haptics) pressFeel.play();
-        if (changed) invalidate();
+        if (btnChanged) { invalidateNow(); return; }
+        if (!lChg && !rChg) return;
+        // Skip visual redraws when only an undrawn stick (Swipe in live play) changed
+        boolean lVis = lChg && (editing || smode[0] != StickFloat.SWIPE && (smode[0] != StickFloat.HIDDEN || floatId[0] >= 0));
+        boolean rVis = rChg && (editing || smode[1] != StickFloat.SWIPE && (smode[1] != StickFloat.HIDDEN || floatId[1] >= 0));
+        if (!lVis && !rVis) return;
+        boolean edge = lVis && ((s0 == 0 && s1 == 0) != (sticks[0] == 0 && sticks[1] == 0))
+                || rVis && ((s2 == 0 && s3 == 0) != (sticks[2] == 0 && sticks[3] == 0));
+        if (edge || editing) invalidateNow();
+        else scheduleStickDraw();
     }
 
     // ---- Drawing ----

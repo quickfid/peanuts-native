@@ -101,10 +101,13 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${KEYSTORE_B64:-}" ]; then
-            mkdir -p "$HOME/.android"
-            printf '%s' "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
-            chmod 600 "$HOME/.android/debug.keystore"
-            keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | head -n 6
+            KS="${RUNNER_TEMP}/debug.keystore"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+            chmod 600 "$KS"
+            keytool -list -keystore "$KS" -storepass android -alias androiddebugkey | head -n 6
+            echo "NX_SIGN_STORE=$KS" >> "$GITHUB_ENV"
+            echo "NX_SIGN_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+            echo "NX_SIGN_PASS=android" >> "$GITHUB_ENV"
           fi
 
       - name: Build full Peanuts Native APK
@@ -119,6 +122,7 @@ jobs:
           ./gradlew apk             -PnxApp=peanuts             -PnxAppId="$APP_ID"             -PnxLabel="$APP_LABEL"             -PnxVersion="$APP_VERSION"             -PnxPackStage="${RUNNER_TEMP}/packwork/stage"
           ls -lh out/
           APK=$(ls out/*.apk | head -1)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | grep -E "Signer #1|SHA-256"
           SHORT_SHA=$(git rev-parse --short HEAD)
           OUT_NAME="peanuts-native-${APP_VERSION}-${SHORT_SHA}.apk"
           mkdir -p "$RUNNER_TEMP/dist"

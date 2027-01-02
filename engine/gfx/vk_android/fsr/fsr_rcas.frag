@@ -24,5 +24,15 @@ void main() {
     vec3 lobe3 = max(-hitMin, hitMax);
     float lobe = max(-RCAS_LIMIT, min(rmax3(lobe3.r, lobe3.g, lobe3.b), 0.0)) * uintBitsToFloat(pc.con0.x);
     vec3 c = (lobe * (b + d + h + f) + e) / (4.0 * lobe + 1.0);                   // (4 * lobe + 1 >= 0.25)
+    float vib = uintBitsToFloat(pc.con0.y);
+    if (vib != 0.0) {
+        float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+        c = clamp(mix(vec3(luma), c, 1.0 + vib * (1.0 - sat)), 0.0, 1.0);
+    }
+    float con = uintBitsToFloat(pc.con0.z);
+    if (con != 0.0) {
+        c = clamp(c + con * (c * (1.0 - c)) * (c - 0.5) * 4.0, 0.0, 1.0);
+    }
     o = vec4(c, 1.0);
 }

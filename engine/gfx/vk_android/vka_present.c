@@ -413,7 +413,11 @@ static int fsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, i
     }
     memset(pc, 0, sizeof pc);
     { float st = (float)VKA_ENVF("DM_VK_FSR_SHARP", 0.25);   // below 0: no sharpening at all (RCAS's strength 0 leaves every pixel as EASU made it; the pass still places and turns it)
-      pc[0] = fsr_bits(st < 0 ? 0.0f : exp2f(-st)); }
+      float vib = (float)VKA_ENVF("DM_VK_VIBRANCE", 0.0) * 0.01f; if (vib < -0.5f) vib = -0.5f; if (vib > 0.6f) vib = 0.6f;
+      float con = (float)VKA_ENVF("DM_VK_CONTRAST", 0.0) * 0.01f; if (con < 0.0f) con = 0.0f; if (con > 0.35f) con = 0.35f;
+      pc[0] = fsr_bits(st < 0 ? 0.0f : exp2f(-st));
+      pc[1] = fsr_bits(vib);
+      pc[2] = fsr_bits(con); }
     memcpy(&pc[4], m, sizeof m);
     sc = (VkRect2D){{0, 0}, g_ext};
     vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -531,6 +535,10 @@ static int crt_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, i
 // sample, and on edges four gathers), its own sharpening, no intermediate image. Below the CRT look, above FSR. Qualcomm's shader is BSD-3-Clause (the notice in the source)
 static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp; } g_sgp;
 static int sgsr_wanted(void) { return VKA_ENV("DM_VK_PRESENT_SGSR", 0) != 0; }
+static float sgsr_sharp(void) { float s = (float)VKA_ENVF("DM_VK_SGSR_SHARP", 2.0); return s < 0.0f ? 0.0f : s > 4.0f ? 4.0f : s; }
+static float present_vibrance(void) { float v = (float)VKA_ENVF("DM_VK_VIBRANCE", 0.0) * 0.01f; return v < -0.5f ? -0.5f : v > 0.6f ? 0.6f : v; }
+static float present_contrast(void) { float c = (float)VKA_ENVF("DM_VK_CONTRAST", 0.0) * 0.01f; return c < 0.0f ? 0.0f : c > 0.35f ? 0.35f : c; }
+static int color_tune_wanted(void) { return fabsf(present_vibrance()) > 0.005f || present_contrast() > 0.005f; }
 // The layout, sets and sampler once, the pipeline per swapchain format: 1 = ready. A failure is logged once and leaves the present's own scaling
 static int sgsr_ready(VkFormat fmt) {
     if (g_sgp.state > 0 && g_sgp.fmt == fmt) return 1;
@@ -539,7 +547,7 @@ static int sgsr_ready(VkFormat fmt) {
         if (!rk_load()) { g_sgp.state = -1; return 0; }
         VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
         VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
-        VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 20 * sizeof(uint32_t)};   // sgsr_present.frag's P: m, t, size, uv, ViewportInfo
+        VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 20 * sizeof(uint32_t)};   // sgsr_present.frag's P: m, t, size, uv, ViewportInfo, tune
         VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NFRAME};
         VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = NFRAME, .poolSizeCount = 1, .pPoolSizes = &ps};
         VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
@@ -560,9 +568,9 @@ static int sgsr_ready(VkFormat fmt) {
     VLOG("SGSR 1 upscale on (Snapdragon Game Super Resolution 1, BSD-3-Clause)");
     return 1;
 }
-// The texture's crop [cx, cx + cw) x [cy, cy + ch) scaled with SGSR 1 into [dx, dx + dw) x [dy, dy + dh) of swapchain image idx (turned by g_pre as crt_copy), the rest black.
-// 0 = nothing recorded (the texture has no view to sample): the caller scales the picture as before
-static int sgsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, int cx, int cy, int cw, int ch, int dx, int dy, int dw, int dh) {
+// The texture's crop [cx, cx + cw) x [cy, cy + ch) scaled with SGSR 1 (or color-only single-pass when do_edge == 0) into [dx, dx + dw) x [dy, dy + dh) of swapchain image idx
+// (turned by g_pre as crt_copy), the rest black. 0 = nothing recorded (the texture has no view to sample): the caller scales the picture as before
+static int sgsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, int cx, int cy, int cw, int ch, int dx, int dy, int dw, int dh, int do_edge) {
     static const VkComponentMapping swz_rb = {.r = VK_COMPONENT_SWIZZLE_B, .g = VK_COMPONENT_SWIZZLE_G, .b = VK_COMPONENT_SWIZZLE_R, .a = VK_COMPONENT_SWIZZLE_A};
     VkImageView src = vka_view(im, g_pfmt ? g_pfmt : raw_unorm_twin(im->f.vk), VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, vka_swap_rb() ? &swz_rb : NULL);
     if (!src) { VRED_ONCE("SGSR 1: window texture serial %llu (format %#x) has no view to sample: scaled without it", (unsigned long long)im->serial, im->d.format); return 0; }
@@ -575,7 +583,7 @@ static int sgsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
     if (vka_present_origin_ll()) { uv[1] = (cy + ch) / th; uv[3] = -uv[3]; }   // lower-left origin: the window texture is stored bottom-up (vka_present_origin_ll)
     uint32_t pc[20];
     memcpy(&pc[0], m, sizeof m);
-    float f[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], 1.0f / tw, 1.0f / th, tw, th, 0, 0, 0, 0};
+    float f[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], 1.0f / tw, 1.0f / th, tw, th, do_edge ? sgsr_sharp() : 0.0f, present_vibrance(), present_contrast(), 0.0f};
     memcpy(&pc[6], f, sizeof f);
     onepass_draw(cb, idx, g_sgp.pipe, g_sgp.lay, g_sgp.set[k], pc, sizeof pc, &v);
     return 1;
@@ -1034,14 +1042,16 @@ static int present_one(const pq_item *it) {
               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sview[idx];
     if (crt_mode() && im && !crt) { static int told; if (!told++) VLOG("CRT wanted but not used: usage %#x, linear filter %d, attachment view %d", (unsigned)im->usage,
                                                                         (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sview[idx] != VK_NULL_HANDLE); }
-    // SGSR 1 for a picture scaled up (sgsr_copy), on the same conditions as FSR; a texture it cannot sample keeps the present's own path
-    int sgsr = !crt && sgsr_wanted() && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
-               && (dw > cw || dh > ch) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sview[idx];
-    if (!crt && sgsr_wanted() && im && !sgsr && (dw > cw || dh > ch) && !g_sgsr_failed) { static int told; if (!told++) VLOG("SGSR 1 wanted but not used: picture %dx%d -> %dx%d, usage %#x, linear filter %d, attachment view %d", cw, ch, dw, dh,
+    // SGSR 1 for a picture scaled up (sgsr_copy), on the same conditions as FSR; also runs as a 1-tap color pass (do_edge=0) when vibrance or micro-contrast is active and neither CRT nor FSR runs
+    int sgsr_up = sgsr_wanted() && (dw > cw || dh > ch);
+    int color_pass = !fsr && !VKA_ENV("DM_VK_PRESENT_NEAREST", 0) && color_tune_wanted();
+    int sgsr = !crt && (sgsr_up || color_pass) && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sview[idx];
+    if (!crt && sgsr_up && im && !sgsr && !g_sgsr_failed) { static int told; if (!told++) VLOG("SGSR 1 wanted but not used: picture %dx%d -> %dx%d, usage %#x, linear filter %d, attachment view %d", cw, ch, dw, dh,
                                                                                 (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sview[idx] != VK_NULL_HANDLE); }
     if (crt && crt_ready(g_swap_fmt) && crt_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
         blit = -1;
-    } else if (sgsr && sgsr_ready(g_swap_fmt) && sgsr_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
+    } else if (sgsr && sgsr_ready(g_swap_fmt) && sgsr_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh, sgsr_up)) {
         blit = -1;
     } else if (fsr && fsr_ready(g_swap_fmt) && fsr_mid(k, (uint32_t)dw, (uint32_t)dh) && fsr_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
         blit = -1;

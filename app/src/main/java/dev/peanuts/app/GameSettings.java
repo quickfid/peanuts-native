@@ -211,7 +211,13 @@ final class GameSettings {
             picture.add(track(recRows, Recommend.UPSCALER, new Ui.Setting(a, "🔍", "Upscaler", v -> upscaler(a, g, again)).value(shortName(GameUpscaler.MODES[GameUpscaler.mode(a, id)])).chevron(a)));
             if (GameUpscaler.mode(a, id) == GameUpscaler.MODE_FSR)   // only with FSR 1 chosen
                 picture.add(new Ui.Setting(a, "✨", "FSR sharpness", v -> sharpness(a, g, again)).value(dflt(GameUpscaler.ownSharp(a, id), GameUpscaler.sharpName(a, id))).chevron(a).sub());
+            if (GameUpscaler.mode(a, id) == GameUpscaler.MODE_DEFAULT)   // only with SGSR 1 chosen
+                picture.add(new Ui.Setting(a, "✨", "SGSR sharpness", v -> sgsrSharp(a, g, again)).value(dflt(PictureTune.ownSgsrSharp(a, id), PictureTune.SGSR_NAMES[PictureTune.sgsrSharp(a, id)])).chevron(a).sub());
         }
+        picture.add(new Ui.Setting(a, "🔎", "Anisotropic filtering", v -> aniso(a, g, again)).value(dflt(PictureTune.ownAniso(a, id), PictureTune.ANISO_SHORT[PictureTune.aniso(a, id)])).chevron(a));
+        picture.add(new Ui.Setting(a, "🎞️", "Mipmap sharpness", v -> mip(a, g, again)).value(dflt(PictureTune.ownMip(a, id), PictureTune.MIP_SHORT[PictureTune.mip(a, id)])).chevron(a));
+        picture.add(new Ui.Setting(a, "🎨", "Color vibrance", v -> vibrance(a, g, again)).value(dflt(PictureTune.ownVibrance(a, id), PictureTune.VIB_SHORT[PictureTune.vibrance(a, id)])).chevron(a));
+        picture.add(new Ui.Setting(a, "🌗", "Micro-contrast", v -> contrast(a, g, again)).value(dflt(PictureTune.ownContrast(a, id), PictureTune.CON_SHORT[PictureTune.contrast(a, id)])).chevron(a));
         picture.add(new Ui.Setting(a, "📺", "Display", v -> display(a, g, again)).value(displayLabel(a, g)).chevron(a));   // displayLabel (Fill; the opened card's, #701 review)
         picture.add(new Ui.Setting(a, "📼", "CRT filter", v -> crt(a, g, again)).value(CrtFilter.label(CrtFilter.mode(a, id))).chevron(a));   // CrtFilter
         if (!aspects(prof).isEmpty())   // a profile with a native aspect mod (game.tsv variant rows labelled w:h)
@@ -949,6 +955,31 @@ final class GameSettings {
     private static void sharpness(MainActivity a, Game g, Runnable done) {   // FSR's RCAS sharpening (GameUpscaler, DM_VK_NDSR_SHARP)
         choose(a, "FSR sharpness · " + g.name, GameUpscaler.SHARP_NAMES, firstLabel(null, GameUpscaler.sharpName(GameUpscaler.sharp(a))), GameUpscaler.ownSharp(a, g.titleId),
                GameUpscaler.sharpIndex(GameUpscaler.sharp(a, g.titleId)), v -> GameUpscaler.sharp(a, g.titleId, v == null ? null : GameUpscaler.SHARPS[v]), done);
+    }
+
+    private static void sgsrSharp(MainActivity a, Game g, Runnable done) {   // SGSR 1 edge sharpening (PictureTune, DM_VK_SGSR_SHARP); live in-game
+        choose(a, "SGSR sharpness - " + g.name, PictureTune.SGSR_NAMES, firstLabel(null, PictureTune.SGSR_NAMES[PictureTune.sgsrSharp(a)]),
+               PictureTune.ownSgsrSharp(a, g.titleId), PictureTune.sgsrSharp(a, g.titleId), v -> PictureTune.sgsrSharp(a, g.titleId, v), done);
+    }
+
+    private static void aniso(MainActivity a, Game g, Runnable done) {   // forced anisotropic filtering (PictureTune, DM_VK_ANISO); restart
+        choose(a, "Anisotropic filtering - " + g.name, PictureTune.ANISO_NAMES, firstLabel(null, PictureTune.ANISO_SHORT[PictureTune.aniso(a)]),
+               PictureTune.ownAniso(a, g.titleId), PictureTune.aniso(a, g.titleId), v -> PictureTune.aniso(a, g.titleId, v), done);
+    }
+
+    private static void mip(MainActivity a, Game g, Runnable done) {   // safe mipmap LOD bias (PictureTune, DM_VK_MIP_BIAS); restart
+        choose(a, "Mipmap sharpness - " + g.name, PictureTune.MIP_NAMES, firstLabel(null, PictureTune.MIP_SHORT[PictureTune.mip(a)]),
+               PictureTune.ownMip(a, g.titleId), PictureTune.mip(a, g.titleId), v -> PictureTune.mip(a, g.titleId, v), done);
+    }
+
+    private static void vibrance(MainActivity a, Game g, Runnable done) {   // smart color vibrance (PictureTune, DM_VK_VIBRANCE); live in-game
+        choose(a, "Color vibrance - " + g.name, PictureTune.VIB_NAMES, firstLabel(null, PictureTune.VIB_SHORT[PictureTune.vibrance(a)]),
+               PictureTune.ownVibrance(a, g.titleId), PictureTune.vibrance(a, g.titleId), v -> PictureTune.vibrance(a, g.titleId, v), done);
+    }
+
+    private static void contrast(MainActivity a, Game g, Runnable done) {   // monotonic S-curve micro-contrast (PictureTune, DM_VK_CONTRAST); live in-game
+        choose(a, "Micro-contrast - " + g.name, PictureTune.CON_NAMES, firstLabel(null, PictureTune.CON_SHORT[PictureTune.contrast(a)]),
+               PictureTune.ownContrast(a, g.titleId), PictureTune.contrast(a, g.titleId), v -> PictureTune.contrast(a, g.titleId, v), done);
     }
 
     private static void crt(MainActivity a, Game g, Runnable done) {   // the CRT filter (CrtFilter, DM_VK_CRT); the in-game panel changes it live

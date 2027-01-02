@@ -52,13 +52,13 @@ layout(push_constant) uniform P {
     highp vec2 size;          // the letterbox in pixels (dw, dh)
     highp vec4 uv;            // texture coordinates = uv.xy + l * uv.zw
     highp vec4 ViewportInfo;  // 1 / texture width, 1 / texture height, texture width, texture height
+    highp vec4 tune;          // x: edge sharpness (<=0 skips SGSR edge pass), y: smart vibrance, z: S-curve micro-contrast, w: reserved
 } pc;
 layout(location = 0) out vec4 o;
 
 #define OperationMode 1
 #define UseEdgeDirection
 #define EdgeThreshold 8.0/255.0
-#define EdgeSharpness 2.0
 
 float fastLanczos2(float x)
 {
@@ -104,57 +104,76 @@ void main()
 	vec4 color;
 	color.xyz = textureLod(ps0,in_TEXCOORD0.xy,0.0).xyz;
 
-	highp vec2 imgCoord = ((in_TEXCOORD0.xy*ViewportInfo.zw)+vec2(-0.5,0.5));
-	highp vec2 imgCoordPixel = floor(imgCoord);
-	highp vec2 coord = (imgCoordPixel*ViewportInfo.xy);
-	vec2 pl = (imgCoord+(-imgCoordPixel));
-	vec4  left = textureGather(ps0,coord, OperationMode);
-
-	float edgeVote = abs(left.z - left.y) + abs(color[OperationMode] - left.y)  + abs(color[OperationMode] - left.z) ;
-	if(edgeVote > EdgeThreshold)
+	if (pc.tune.x > 0.0)
 	{
-		coord.x += ViewportInfo.x;
+		highp vec2 imgCoord = ((in_TEXCOORD0.xy*ViewportInfo.zw)+vec2(-0.5,0.5));
+		highp vec2 imgCoordPixel = floor(imgCoord);
+		highp vec2 coord = (imgCoordPixel*ViewportInfo.xy);
+		vec2 pl = (imgCoord+(-imgCoordPixel));
+		vec4  left = textureGather(ps0,coord, OperationMode);
 
-		vec4 right = textureGather(ps0,coord + vec2(ViewportInfo.x, 0.0), OperationMode);
-		vec4 upDown;
-		upDown.xy = textureGather(ps0,coord + vec2(0.0, -ViewportInfo.y),OperationMode).wz;
-		upDown.zw  = textureGather(ps0,coord+ vec2(0.0, ViewportInfo.y), OperationMode).yx;
+		float edgeVote = abs(left.z - left.y) + abs(color[OperationMode] - left.y)  + abs(color[OperationMode] - left.z) ;
+		if(edgeVote > EdgeThreshold)
+		{
+			coord.x += ViewportInfo.x;
 
-		float mean = (left.y+left.z+right.x+right.w)*0.25;
-		left = left - vec4(mean);
-		right = right - vec4(mean);
-		upDown = upDown - vec4(mean);
-		color.w =color[OperationMode] - mean;
+			vec4 right = textureGather(ps0,coord + vec2(ViewportInfo.x, 0.0), OperationMode);
+			vec4 upDown;
+			upDown.xy = textureGather(ps0,coord + vec2(0.0, -ViewportInfo.y),OperationMode).wz;
+			upDown.zw  = textureGather(ps0,coord+ vec2(0.0, ViewportInfo.y), OperationMode).yx;
 
-		float sum = (((((abs(left.x)+abs(left.y))+abs(left.z))+abs(left.w))+(((abs(right.x)+abs(right.y))+abs(right.z))+abs(right.w)))+(((abs(upDown.x)+abs(upDown.y))+abs(upDown.z))+abs(upDown.w)));
-		float sumMean = 1.014185e+01/sum;
-		float std = (sumMean*sumMean);
+			float mean = (left.y+left.z+right.x+right.w)*0.25;
+			left = left - vec4(mean);
+			right = right - vec4(mean);
+			upDown = upDown - vec4(mean);
+			color.w =color[OperationMode] - mean;
 
-		vec3 data = vec3(std, edgeDirection(left, right));
-		vec2 aWY = weightY(pl.x, pl.y+1.0, upDown.x,data);
-		aWY += weightY(pl.x-1.0, pl.y+1.0, upDown.y,data);
-		aWY += weightY(pl.x-1.0, pl.y-2.0, upDown.z,data);
-		aWY += weightY(pl.x, pl.y-2.0, upDown.w,data);
-		aWY += weightY(pl.x+1.0, pl.y-1.0, left.x,data);
-		aWY += weightY(pl.x, pl.y-1.0, left.y,data);
-		aWY += weightY(pl.x, pl.y, left.z,data);
-		aWY += weightY(pl.x+1.0, pl.y, left.w,data);
-		aWY += weightY(pl.x-1.0, pl.y-1.0, right.x,data);
-		aWY += weightY(pl.x-2.0, pl.y-1.0, right.y,data);
-		aWY += weightY(pl.x-2.0, pl.y, right.z,data);
-		aWY += weightY(pl.x-1.0, pl.y, right.w,data);
+			float sum = (((((abs(left.x)+abs(left.y))+abs(left.z))+abs(left.w))+(((abs(right.x)+abs(right.y))+abs(right.z))+abs(right.w)))+(((abs(upDown.x)+abs(upDown.y))+abs(upDown.z))+abs(upDown.w)));
+			float sumMean = 1.014185e+01/sum;
+			float std = (sumMean*sumMean);
 
-		float finalY = aWY.y/aWY.x;
-		float maxY = max(max(left.y,left.z),max(right.x,right.w));
-		float minY = min(min(left.y,left.z),min(right.x,right.w));
-		float deltaY = clamp(EdgeSharpness*finalY, minY, maxY) -color.w;
+			vec3 data = vec3(std, edgeDirection(left, right));
+			vec2 aWY = weightY(pl.x, pl.y+1.0, upDown.x,data);
+			aWY += weightY(pl.x-1.0, pl.y+1.0, upDown.y,data);
+			aWY += weightY(pl.x-1.0, pl.y-2.0, upDown.z,data);
+			aWY += weightY(pl.x, pl.y-2.0, upDown.w,data);
+			aWY += weightY(pl.x+1.0, pl.y-1.0, left.x,data);
+			aWY += weightY(pl.x, pl.y-1.0, left.y,data);
+			aWY += weightY(pl.x, pl.y, left.z,data);
+			aWY += weightY(pl.x+1.0, pl.y, left.w,data);
+			aWY += weightY(pl.x-1.0, pl.y-1.0, right.x,data);
+			aWY += weightY(pl.x-2.0, pl.y-1.0, right.y,data);
+			aWY += weightY(pl.x-2.0, pl.y, right.z,data);
+			aWY += weightY(pl.x-1.0, pl.y, right.w,data);
 
-		//smooth high contrast input
-		deltaY = clamp(deltaY, -23.0 / 255.0, 23.0 / 255.0);
+			float finalY = aWY.y/aWY.x;
+			float maxY = max(max(left.y,left.z),max(right.x,right.w));
+			float minY = min(min(left.y,left.z),min(right.x,right.w));
+			float deltaY = clamp(pc.tune.x*finalY, minY, maxY) -color.w;
 
-		color.x = clamp((color.x+deltaY),0.0,1.0);
-		color.y = clamp((color.y+deltaY),0.0,1.0);
-		color.z = clamp((color.z+deltaY),0.0,1.0);
+			//smooth high contrast input
+			deltaY = clamp(deltaY, -23.0 / 255.0, 23.0 / 255.0);
+
+			color.x = clamp((color.x+deltaY),0.0,1.0);
+			color.y = clamp((color.y+deltaY),0.0,1.0);
+			color.z = clamp((color.z+deltaY),0.0,1.0);
+		}
+	}
+
+	// Smart vibrance: boosts muted/hazy tones more than already saturated colors (zero clipping)
+	if (pc.tune.y != 0.0)
+	{
+		float luma = dot(color.xyz, vec3(0.2126, 0.7152, 0.0722));
+		float mx = max(color.x, max(color.y, color.z));
+		float mn = min(color.x, min(color.y, color.z));
+		float sat = mx - mn;
+		color.xyz = clamp(mix(vec3(luma), color.xyz, 1.0 + pc.tune.y * (1.0 - sat)), 0.0, 1.0);
+	}
+	// Monotonic S-curve micro-contrast: preserves 0, 0.5 and 1.0 with zero shadow crush or highlight clip
+	if (pc.tune.z != 0.0)
+	{
+		vec3 c = color.xyz;
+		color.xyz = clamp(c + pc.tune.z * (c * (1.0 - c)) * (c - 0.5) * 4.0, 0.0, 1.0);
 	}
 
 	o = vec4(color.xyz, 1.0);

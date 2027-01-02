@@ -359,15 +359,35 @@ VkSampler sampler_of(const samp_par *p) {
     // direct descriptors use these sampler objects too, even when no bindless sampler table was allocated.
     if ((uint32_t)g_nsamp >= V.props.limits.maxSamplerAllocationCount) { VRED_ONCE("guest sampler cache reached the device sampler limit (%u)", V.props.limits.maxSamplerAllocationCount); return VK_NULL_HANDLE; }
     int mip = p->minf >= NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST;
+    int cmp = p->cmp_mode == NVN_COMPARE_MODE_COMPARE_R_TO_TEXTURE;
+    int lin_mip = p->magf == NVN_MAG_FILTER_LINEAR && (p->minf == NVN_MIN_FILTER_LINEAR_MIPMAP_NEAREST || p->minf == NVN_MIN_FILTER_LINEAR_MIPMAP_LINEAR);
+    int trilin = p->magf == NVN_MAG_FILTER_LINEAR && p->minf == NVN_MIN_FILTER_LINEAR_MIPMAP_LINEAR;
     float aniso = p->aniso > 1 ? (p->aniso < V.props.limits.maxSamplerAnisotropy ? p->aniso : V.props.limits.maxSamplerAnisotropy) : 1;
-    float bias = p->lod_bias, bl = V.props.limits.maxSamplerLodBias; if (bias > bl) bias = bl; if (bias < -bl) bias = -bl;
+    float bias = p->lod_bias, bl = V.props.limits.maxSamplerLodBias;
+    // DM_VK_ANISO (restart, default 0 = game's own; 2/4/8): force anisotropy on mipmapped linear color samplers only (never shadow compare or min/max reduction)
+    int force_aniso = VKA_ENV("DM_VK_ANISO", 0);
+    if (force_aniso > 1 && mip && lin_mip && !cmp && !p->reduction && V.props.limits.maxSamplerAnisotropy > 1.0f) {
+        float fa = (float)force_aniso;
+        if (fa > V.props.limits.maxSamplerAnisotropy) fa = V.props.limits.maxSamplerAnisotropy;
+        if (fa > aniso) aniso = fa;
+    }
+    // DM_VK_MIP_BIAS (restart, default 0 = off; safe small negative values e.g. -0.15, -0.3, -0.5): sharpen mid-distance mipmaps on trilinear color samplers only,
+    // skipping single-mip pinned blur/downsample passes (lod_max <= lod_min + 0.5) and samplers with an intentional positive blur bias
+    float extra_bias = (float)VKA_ENVF("DM_VK_MIP_BIAS", 0.0);
+    if (extra_bias < 0.0f && trilin && !cmp && !p->reduction && p->lod_max > p->lod_min + 0.5f && p->lod_bias <= 0.01f) {
+        if (extra_bias < -1.0f) extra_bias = -1.0f;
+        bias += extra_bias;
+    }
+    if (bias > bl) bias = bl; if (bias < -bl) bias = -bl;
+    if ((force_aniso > 1 || extra_bias < 0.0f) && !g_nsamp)
+        VLOG("sampler quality overrides: DM_VK_ANISO=%d (max %.0f), DM_VK_MIP_BIAS=%.2f", force_aniso, (double)V.props.limits.maxSamplerAnisotropy, (double)(extra_bias < -1.0f ? -1.0f : extra_bias));
     int white = p->border[0] > 0.5f && p->border[3] > 0.5f, opaque = p->border[3] > 0.5f;
     VkSamplerCreateInfo ci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
         .magFilter = p->magf == NVN_MAG_FILTER_LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
         .minFilter = p->minf == NVN_MIN_FILTER_LINEAR || p->minf == NVN_MIN_FILTER_LINEAR_MIPMAP_NEAREST || p->minf == NVN_MIN_FILTER_LINEAR_MIPMAP_LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST,
         .mipmapMode = p->minf == NVN_MIN_FILTER_NEAREST_MIPMAP_LINEAR || p->minf == NVN_MIN_FILTER_LINEAR_MIPMAP_LINEAR ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST,
         .addressModeU = wrap(p->ws), .addressModeV = wrap(p->wt), .addressModeW = wrap(p->wr), .mipLodBias = bias,
-        .anisotropyEnable = aniso > 1, .maxAnisotropy = aniso, .compareEnable = p->cmp_mode == NVN_COMPARE_MODE_COMPARE_R_TO_TEXTURE,
+        .anisotropyEnable = aniso > 1, .maxAnisotropy = aniso, .compareEnable = cmp,
         .compareOp = p->cmp_func >= 1 && p->cmp_func <= 8 ? (VkCompareOp)(p->cmp_func - 1) : VK_COMPARE_OP_NEVER,
         .minLod = p->lod_min, .maxLod = mip ? p->lod_max : (p->lod_min < 0.25f ? 0.25f : p->lod_min),
         .borderColor = white ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE : opaque ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK};

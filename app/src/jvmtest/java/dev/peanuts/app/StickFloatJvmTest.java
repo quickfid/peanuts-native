@@ -102,6 +102,28 @@ public final class StickFloatJvmTest {
         // two events with one time stamp: no division by zero, never past full tilt
         v = StickFloat.swipe(1, 0, 0, 100, 1);
         check(v[0] > 0 && v[0] <= 1, "no time between two events (" + v[0] + ")");
+        // SwipeTracker: anti-deadzone on gentle aim, crisp stop on slow lift, smooth carry on fast flick, and instant reversal
+        StickFloat.SwipeTracker st = new StickFloat.SwipeTracker();
+        float[] out = new float[2];
+        st.feed(4, 0, 120, 1f, 100);
+        check(st.step(116, true, out) && out[0] >= 0.20f && out[0] <= 1f && out[1] == 0, "gentle aim breaks past deadzone smoothly (" + out[0] + ")");
+        st.release(120);
+        check(!st.active(), "slow aim stops immediately on lift with zero drift");
+        // Fast flick across 240 px in 120 ms carries smoothly after lift and settles to zero
+        st.reset();
+        for (int i = 1; i <= 15; i++) { st.feed(16, 0, 120, 1f, 1000 + i * 8L); st.step(1000 + i * 8L, true, out); }
+        st.release(1124);
+        check(st.active(), "fast flick keeps smooth carry after lift");
+        int ticks = 0;
+        while (st.step(1124 + (++ticks) * 16L, false, out) && ticks < 40) {
+            check(out[0] > 0 && out[0] <= 1f && Math.abs(out[1]) < 1e-5, "flick carry stays bounded right (" + out[0] + ")");
+        }
+        check(ticks >= 4 && ticks < 35 && !st.active() && out[0] == 0, "flick carry settles cleanly in " + ticks + " ticks");
+        // Mid-swipe reversal turns around immediately
+        st.reset();
+        st.feed(80, 0, 120, 1f, 2000);
+        st.feed(-60, 0, 120, 1f, 2016);
+        check(st.step(2016, true, out) && out[0] < 0, "reversal flips direction immediately (" + out[0] + ")");
         System.out.println("ok");
     }
 }

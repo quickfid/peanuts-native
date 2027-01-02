@@ -78,6 +78,99 @@ final class StickFloat {
         return m > 1 ? new float[] {sx / m, sy / m} : new float[] {sx, sy};
     }
 
+    /** Native-feeling touchscreen-to-camera-stick tracker for Swipe mode:
+     *  - Integrates finger displacement into a bounded angular impulse (ms of full-stick turn), eliminating 120-240 Hz digitizer jitter
+     *  - Applies anti-deadzone (SWIPE_ANTI_DZ) to clear host (STICK_DEAD 0.10) + game inner deadzones so slow micro-aim turns immediately with no jerk
+     *  - Instantly reverses when finger changes direction and stops crisply when the finger freezes on the glass
+     *  - Preserves excess displacement from fast flicks as smooth ease-out carry after finger lift (and cancels instantly on next touch-down) */
+    static final long SWIPE_TICK_MS = 16;
+    static final float SWIPE_TURN_MS = 320f;       // full-stick ms per 1.0 stick radius of horizontal swipe at 1x sens (~85-95 deg per comfortable swipe in BotW)
+    static final float SWIPE_Y_RATIO = 0.78f;      // gentler vertical pitch so horizontal pans stay level
+    static final float SWIPE_DRAIN_MS = 46f;       // smoothing window while finger is touching (filters 4 ms jitter, stops crisply when thumb pauses)
+    static final float SWIPE_COAST_MS = 68f;       // smooth ease-out window while coasting after a fast flick
+    static final float SWIPE_CARRY_MAX_MS = 300f;  // cap buffered carry so frantic swipes never spin out of control
+    static final float SWIPE_FLICK_MIN_MS = 38f;   // below this on finger lift (slow aim), stop immediately with zero drift
+    static final float SWIPE_ANTI_DZ = 0.22f;      // clears input_map.c STICK_DEAD (0.10) + typical Switch game deadzone (~0.16-0.20)
+    static final float SWIPE_STOP_MS = 1.5f;       // snap tiny tail cleanly to zero so ticker stops
+    static final float SWIPE_SLOP_SCALE = 0.45f;   // snappier swipe start slop (~10 px vs 24 px) while still keeping clean taps
+
+    static final class SwipeTracker {
+        private float impX, impY;
+        private long lastTickMs, lastFeedMs;
+        private boolean active, coasting;
+
+        void reset() { impX = impY = 0; lastTickMs = lastFeedMs = 0; active = false; coasting = false; }
+
+        boolean active() { return active; }
+
+        /** Feed a finger delta (dx, dy in pixels) on a stick of radius r at sensitivity sens and timestamp nowMs. */
+        void feed(float dx, float dy, float r, float sens, long nowMs) {
+            if (r <= 0 || sens <= 0 || (dx == 0 && dy == 0)) return;
+            float scale = sens * SWIPE_TURN_MS / r;
+            float ax = dx * scale;
+            float ay = -dy * scale * SWIPE_Y_RATIO;
+            // Instant reversal: when the user reverses direction mid-swipe, drop opposing buffered impulse immediately
+            if (ax != 0 && impX != 0 && (ax > 0) != (impX > 0)) impX *= 0.2f;
+            if (ay != 0 && impY != 0 && (ay > 0) != (impY > 0)) impY *= 0.2f;
+            impX += ax;
+            impY += ay;
+            float m = (float) Math.hypot(impX, impY);
+            if (m > SWIPE_CARRY_MAX_MS) { float f = SWIPE_CARRY_MAX_MS / m; impX *= f; impY *= f; }
+            if (lastTickMs == 0) lastTickMs = nowMs;
+            lastFeedMs = nowMs;
+            coasting = false;
+            active = true;
+        }
+
+        /** Called on finger lift: slow/precise aiming stops immediately with zero drift; fast flicks coast out smoothly. */
+        void release(long nowMs) {
+            float m = (float) Math.hypot(impX, impY);
+            if (!active || m < SWIPE_FLICK_MIN_MS || (lastFeedMs > 0 && nowMs - lastFeedMs > 45)) {
+                reset();
+                return;
+            }
+            coasting = true;
+        }
+
+        /** Advance by elapsed ms since last step, writing normalized stick (-1..1, len <= 1) into out[0..1].
+         *  Returns true while more ticks are needed, false once settled cleanly at centre (0, 0). */
+        boolean step(long nowMs, boolean fingerDown, float[] out) {
+            if (!active) { out[0] = 0; out[1] = 0; return false; }
+            long dt = lastTickMs > 0 ? Math.max(1L, Math.min(nowMs - lastTickMs, 40L)) : SWIPE_TICK_MS;
+            lastTickMs = nowMs;
+            // If finger is held still on the glass for >= 20 ms, damp rapidly for a crisp native-like stop (~64 ms)
+            if (fingerDown && lastFeedMs > 0 && nowMs - lastFeedMs >= 20) {
+                float damp = (float) Math.exp(-dt / 12.0);
+                impX *= damp;
+                impY *= damp;
+            }
+            float mag = (float) Math.hypot(impX, impY);
+            if (mag <= SWIPE_STOP_MS) {
+                reset();
+                out[0] = 0; out[1] = 0;
+                return false;
+            }
+            float win = fingerDown ? SWIPE_DRAIN_MS : SWIPE_COAST_MS;
+            float raw = Math.min(1f, mag / win);
+            // Smooth sub-linear curve starting at SWIPE_ANTI_DZ so micro-aim breaks past game deadzone without stiction
+            float floor = mag < 6f ? SWIPE_ANTI_DZ * (0.82f + 0.18f * (mag / 6f)) : SWIPE_ANTI_DZ;
+            float curved = floor + (1f - floor) * (float) Math.pow(raw, 0.85);
+            if (curved > 1f) curved = 1f;
+            out[0] = (impX / mag) * curved;
+            out[1] = (impY / mag) * curved;
+            // Drain impulse proportional to stick output (plus gentle extra decay while coasting)
+            float drain = raw * dt + (fingerDown ? 0f : 0.12f * dt);
+            if (drain >= mag) {
+                impX = 0; impY = 0;
+            } else {
+                float keep = (mag - drain) / mag;
+                impX *= keep;
+                impY *= keep;
+            }
+            return true;
+        }
+    }
+
     static int settle(float dx, float dy, long ms, boolean up, float slop, long tapMs) {
         if (Math.hypot(dx, dy) > slop) return FLOAT;
         return !up ? WAIT : ms <= tapMs ? TAP : NONE;

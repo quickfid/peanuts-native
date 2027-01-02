@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
     private LinearLayout gameBox;   // the game cards (refresh)
     private PeanutBackgroundView bananas;   // the drifting bananas behind the screen
     private TextView poppedText;   // Settings › About: "Bananas Popped: n" (null when Settings is not shown)
-    private Ui.Setting overlayRow, resRow, capRow, upsRow, sharpRow, sgsrSharpRow, anisoRow, mipRow, vibRow, conRow, drsRow, lsfgRow, fgOptionsRow, gpuRow, updateRow, timeRow;
+    private Ui.Setting overlayRow, resRow, capRow, upsRow, sharpRow, drsRow, lsfgRow, fgOptionsRow, gpuRow, updateRow, timeRow;
     private boolean resumed, settingsPage;
     private boolean advancedOpen;   // the Advanced page (AdvancedPage) is open over Settings or a game's page
     private String advancedTitleId, advancedName;   // its game (null: Settings' page for every game)
@@ -399,23 +399,8 @@ public final class MainActivity extends Activity {
         sharpRow = new Ui.Setting(this, "✨", "FSR sharpness", v -> pick("FSR sharpness", GameUpscaler.SHARP_NAMES, GameUpscaler.sharpIndex(GameUpscaler.sharp(this)),
                 w -> GameUpscaler.sharpDefault(this, GameUpscaler.SHARPS[w]))).chevron(this);
         perf.addView(sharpRow.view);
-        sgsrSharpRow = new Ui.Setting(this, "✨", "SGSR sharpness", v -> pick("SGSR sharpness", PictureTune.SGSR_NAMES, PictureTune.sgsrSharp(this),
-                w -> PictureTune.sgsrSharpDefault(this, w))).chevron(this);
-        perf.addView(sgsrSharpRow.view);
-        anisoRow = new Ui.Setting(this, "🔎", "Anisotropic filtering", v -> pick("Anisotropic filtering", PictureTune.ANISO_NAMES, PictureTune.aniso(this),
-                w -> PictureTune.anisoDefault(this, w))).chevron(this);
-        perf.addView(anisoRow.view);
-        mipRow = new Ui.Setting(this, "🎞️", "Mipmap sharpness", v -> pick("Mipmap sharpness", PictureTune.MIP_NAMES, PictureTune.mip(this),
-                w -> PictureTune.mipDefault(this, w))).chevron(this);
-        perf.addView(mipRow.view);
-        perf.addView(new Ui.Setting(this, "〰️", "Smooth edges (FXAA)", null).toggle(this, PictureTune.fxaa(this), (b, on) -> PictureTune.fxaaDefault(this, on))
-                .value("Softens jagged edges in one pass").view);
-        vibRow = new Ui.Setting(this, "🎨", "Color vibrance", v -> pick("Color vibrance", PictureTune.VIB_NAMES, PictureTune.vibrance(this),
-                w -> PictureTune.vibranceDefault(this, w))).chevron(this);
-        perf.addView(vibRow.view);
-        conRow = new Ui.Setting(this, "🌗", "Micro-contrast", v -> pick("Micro-contrast", PictureTune.CON_NAMES, PictureTune.contrast(this),
-                w -> PictureTune.contrastDefault(this, w))).chevron(this);
-        perf.addView(conRow.view);
+        perf.addView(new Ui.Setting(this, "✨", "Image enhancement", null).toggle(this, PictureTune.on(this), (b, on) -> PictureTune.setDefault(this, on))
+                .value("Sharper textures, richer colors, and gentle contrast").view);
         Ui.Setting crt = new Ui.Setting(this, "📼", "CRT filter", null).chevron(this);   // the default for every game (CrtFilter)
         crt.view.setOnClickListener(v -> new dev.peanuts.ui.Sheet(this).setTitle("CRT filter")
                 .setSingleChoiceItems(CrtFilter.MODES, CrtFilter.mode(this), (d, w) -> { CrtFilter.modeDefault(this, w); crt.value(CrtFilter.label(w)); d.dismiss(); })
@@ -563,12 +548,6 @@ public final class MainActivity extends Activity {
         upsRow.value(GameUpscaler.MODES[GameUpscaler.mode(this)]);
         sharpRow.value(GameUpscaler.sharpName(GameUpscaler.sharp(this)));
         sharpRow.view.setVisibility(GameUpscaler.mode(this) == GameUpscaler.MODE_FSR ? View.VISIBLE : View.GONE);
-        sgsrSharpRow.value(PictureTune.SGSR_NAMES[PictureTune.sgsrSharp(this)]);
-        sgsrSharpRow.view.setVisibility(GameUpscaler.mode(this) == GameUpscaler.MODE_DEFAULT ? View.VISIBLE : View.GONE);
-        anisoRow.value(PictureTune.ANISO_SHORT[PictureTune.aniso(this)]);
-        mipRow.value(PictureTune.MIP_SHORT[PictureTune.mip(this)]);
-        vibRow.value(PictureTune.VIB_SHORT[PictureTune.vibrance(this)]);
-        conRow.value(PictureTune.CON_SHORT[PictureTune.contrast(this)]);
         drsRow.value(Prefs.DRS_NAMES[Prefs.drs(this)]);
         lsfgRow.value(!BuildConfig.NX_LSFG ? "Not in this build" : Lsfg.summary(this, null));   // Lsfg.summary: the generator with its multiplier or target, or that LSFG needs the DLL
         fgOptionsRow.view.setVisibility(BuildConfig.NX_LSFG && Lsfg.on(this) ? View.VISIBLE : View.GONE);   // as FSR sharpness under the Upscaler: only while a generator is chosen

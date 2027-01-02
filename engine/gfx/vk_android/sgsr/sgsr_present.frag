@@ -104,43 +104,29 @@ void main()
 	vec4 color;
 	color.xyz = textureLod(ps0,in_TEXCOORD0.xy,0.0).xyz;
 
-	// Optional fast single-pass FXAA (only touches high-contrast jagged edges; skips flat/subtle areas)
+	// Optional lightweight single-pass FXAA (DM_VK_FXAA=1): 1 textureGather for 2x2 green-channel gradient + 2-tap edge blend only on jagged edges
 	bool fxaaOn = pc.tune.w > 0.5;
 	if (fxaaOn)
 	{
-		highp vec2 rcp = ViewportInfo.xy;
-		vec3 rgbNW = textureLod(ps0, in_TEXCOORD0 + vec2(-0.5, -0.5) * rcp, 0.0).xyz;
-		vec3 rgbNE = textureLod(ps0, in_TEXCOORD0 + vec2( 0.5, -0.5) * rcp, 0.0).xyz;
-		vec3 rgbSW = textureLod(ps0, in_TEXCOORD0 + vec2(-0.5,  0.5) * rcp, 0.0).xyz;
-		vec3 rgbSE = textureLod(ps0, in_TEXCOORD0 + vec2( 0.5,  0.5) * rcp, 0.0).xyz;
-		const vec3 lumW = vec3(0.299, 0.587, 0.114);
-		float lumaM  = dot(color.xyz, lumW);
-		float lumaNW = dot(rgbNW, lumW);
-		float lumaNE = dot(rgbNE, lumW);
-		float lumaSW = dot(rgbSW, lumW);
-		float lumaSE = dot(rgbSE, lumW);
-		float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
-		float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
-		if (lumaMax - lumaMin >= max(0.05, lumaMax * 0.125))
+		vec4 g = textureGather(ps0, in_TEXCOORD0, OperationMode);   // x=SW, y=SE, z=NE, w=NW
+		float lumaM  = color[OperationMode];
+		float lumaMin = min(lumaM, min(min(g.x, g.y), min(g.z, g.w)));
+		float lumaMax = max(lumaM, max(max(g.x, g.y), max(g.z, g.w)));
+		if (lumaMax - lumaMin >= max(0.06, lumaMax * 0.14))
 		{
 			vec2 dir;
-			dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
-			dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
-			float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 0.0078125);
+			dir.x = -((g.w + g.z) - (g.x + g.y));
+			dir.y =  ((g.w + g.x) - (g.z + g.y));
+			float dirReduce = max((g.x + g.y + g.z + g.w) * 0.03125, 0.0078125);
 			float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-			highp vec2 stepUv = clamp(dir * rcpDirMin, vec2(-4.0), vec2(4.0)) * rcp;
-			vec3 rgbA = 0.5 * (
+			highp vec2 stepUv = clamp(dir * rcpDirMin, vec2(-3.0), vec2(3.0)) * ViewportInfo.xy;
+			color.xyz = 0.5 * (
 				textureLod(ps0, in_TEXCOORD0 + stepUv * (1.0 / 3.0 - 0.5), 0.0).xyz +
 				textureLod(ps0, in_TEXCOORD0 + stepUv * (2.0 / 3.0 - 0.5), 0.0).xyz);
-			vec3 rgbB = rgbA * 0.5 + 0.25 * (
-				textureLod(ps0, in_TEXCOORD0 + stepUv * -0.5, 0.0).xyz +
-				textureLod(ps0, in_TEXCOORD0 + stepUv *  0.5, 0.0).xyz);
-			float lumaB = dot(rgbB, lumW);
-			color.xyz = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
 		}
 	}
 
-	if (pc.tune.x > 0.0)
+	if (!fxaaOn && pc.tune.x > 0.0)
 	{
 		highp vec2 imgCoord = ((in_TEXCOORD0.xy*ViewportInfo.zw)+vec2(-0.5,0.5));
 		highp vec2 imgCoordPixel = floor(imgCoord);
@@ -185,8 +171,7 @@ void main()
 			float finalY = aWY.y/aWY.x;
 			float maxY = max(max(left.y,left.z),max(right.x,right.w));
 			float minY = min(min(left.y,left.z),min(right.x,right.w));
-			float edgeGain = fxaaOn ? pc.tune.x * 0.55 : pc.tune.x;
-			float deltaY = clamp(edgeGain*finalY, minY, maxY) -color.w;
+			float deltaY = clamp(pc.tune.x*finalY, minY, maxY) -color.w;
 
 			//smooth high contrast input
 			deltaY = clamp(deltaY, -23.0 / 255.0, 23.0 / 255.0);

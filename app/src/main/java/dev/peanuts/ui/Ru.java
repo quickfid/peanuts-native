@@ -824,6 +824,11 @@ public final class Ru {
         p("Color vibrance", "Насыщенность (Vibrance)");
         p("Micro-contrast", "Микроконтраст");
         p("Image enhancement", "Улучшение картинки");
+        p("Sharper textures, richer colors, and gentle contrast", "Чётче текстуры, сочнее цвета и мягкий контраст");
+        p("On: sharper textures, richer colors, and gentle contrast", "Вкл: чётче текстуры, сочнее цвета и мягкий контраст");
+        p("Richer colors, contrast and crisp edges now; texture filtering from next start.", "Цвета, контраст и чёткость сразу; фильтрация текстур — со следующего запуска.");
+        p("One balanced low-power preset: 4x anisotropic filtering and gentle mipmap sharpening (-0.15) from the next start, plus live smart vibrance (+15%), light micro-contrast (+8%), and crisp SGSR edges in the quick menu.", "Единый сбалансированный пресет с минимальным расходом: анизотропная фильтрация 4× и мягкая чёткость текстур (-0.15) со следующего запуска, а умная насыщенность (+15%), лёгкий микроконтраст (+8%) и чёткость граней SGSR работают сразу на лету.");
+        p("One balanced low-power preset: 4x anisotropic filtering and gentle mipmap sharpening (-0.15) from the next start, plus live smart vibrance (+15%), light micro-contrast (+8%), and crisp SGSR edges. Can also be toggled live in the in-game quick menu.", "Единый сбалансированный пресет с минимальным расходом: анизотропная фильтрация 4× и мягкая чёткость текстур (-0.15) со следующего запуска, а умная насыщенность (+15%), лёгкий микроконтраст (+8%) и чёткость граней SGSR работают на лету. Также переключается прямо в игре через быстрое меню.");
         p("Auto (game's own)", "Авто (как в игре)");
         p("Low (-0.15, safest)", "Лёгкая (-0.15, безопасно)");
         p("Medium (-0.30, balanced)", "Средняя (-0.30, баланс)");

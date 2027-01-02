@@ -65,7 +65,6 @@ final class SidePanel extends FrameLayout {
     // The ids of the rows a rebuild gives the focus back to (restyle)
     private static final int ID_SIZE = 5000, ID_TEXT = 5001, ID_LAYOUT = 5002, ID_RATE = 5010, ID_OWN = 5011, ID_CONSOLE = 5012, ID_RES = 5013, ID_RES_PRESET = 5014, ID_UP = 5015, ID_SHARP = 5016,
             ID_DRS = 5017, ID_FG = 5018, ID_FG_TARGET = 5019, ID_OVERLAY = 5020, ID_LINES = 5021, ID_LOOK = 5022, ID_FIT = 5023, ID_PICTURE = 5024, ID_PLACE = 5025, ID_CRT = 5026, ID_RES_SCALE = 5027, ID_VOL = 5028,
-            ID_SGSR_SHARP = 5033, ID_VIB = 5034, ID_CON = 5035,
             ID_MAP = 5030, ID_ONE = 5031, ID_TOUCH = 5032, ID_OPT_GROUP = 6000 /* 16 at most */, ID_OPT = 6300 /* the restart options by place (6300-6399) */;
 
     SidePanel(Activity a, Rows rows) {
@@ -754,17 +753,7 @@ final class SidePanel extends FrameLayout {
         under.accept(level);
 
         picture(k);
-
-        k.section("Image enhancement");
-        k.toggle(0, "clarity", "Smooth edges (FXAA)", "Softens jagged edges in one pass. Changes now.", PictureTune.fxaa(act, g), on -> PictureTune.fxaa(act, g, on));
-        if (!Prefs.dlssGame(g) && GameUpscaler.mode(act, g) == GameUpscaler.MODE_DEFAULT) {
-            k.notches(ID_SGSR_SHARP, "sharpness", "SGSR sharpness", "Edge sharpening strength for SGSR 1. Changes now.", PictureTune.SGSR_NAMES,
-                    PictureTune.sgsrSharp(act, g), i -> PictureTune.SGSR_NAMES[i], i -> PictureTune.sgsrSharp(act, g, i));
-        }
-        k.notches(ID_VIB, "contrast", "Color vibrance", "Lifts muted and hazy colors without clipping saturated ones. Changes now.", PictureTune.VIB_SHORT,
-                PictureTune.vibrance(act, g), i -> PictureTune.VIB_SHORT[i], i -> PictureTune.vibrance(act, g, i));
-        k.notches(ID_CON, "contrast", "Micro-contrast", "Gentle S-curve contrast without crushing blacks or clipping highlights. Changes now.", PictureTune.CON_SHORT,
-                PictureTune.contrast(act, g), i -> PictureTune.CON_SHORT[i], i -> PictureTune.contrast(act, g, i));
+        k.toggle(0, "contrast", "Image enhancement", "Richer colors, contrast and crisp edges now; texture filtering from next start.", PictureTune.on(act, g), on -> PictureTune.set(act, g, on));
 
         k.section("Filter");
         int crt = CrtFilter.mode(act, g);

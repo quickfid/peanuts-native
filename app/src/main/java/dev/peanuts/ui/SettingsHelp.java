@@ -54,12 +54,7 @@ public final class SettingsHelp {
         put(m, "Resolution scale", "Draws the game's picture at a multiple of the size the game asks for. Above 1x is sharper and needs more of the GPU, below 1x is lighter. From the next start.", "1x");
         put(m, "Upscaler", "How the game's picture is scaled up to the screen. FSR and SGSR also sharpen it, the plain filters only scale.", "SGSR 1");
         put(m, "FSR sharpness", "How strongly FSR sharpens the picture. Higher is crisper and can show hard edges.", "Default");
-        put(m, "SGSR sharpness", "How strongly SGSR 1 sharpens edges (Off = bilinear without edge pass, Default = 2.0). A game can have its own, and the quick menu changes it live.", "Default");
-        put(m, "Anisotropic filtering", "Forces 2x, 4x, or 8x anisotropic filtering on mipmapped color textures so surfaces stay sharp at angles at virtually zero power cost. From the next start.", "Auto");
-        put(m, "Mipmap sharpness", "Applies a small safe negative mipmap LOD bias (-0.15, -0.30, or -0.50) to trilinear color textures only, skipping blur and shadow samplers. From the next start.", "Off");
-        put(m, "Smooth edges (FXAA)", "Fast single-pass edge anti-aliasing inside the present shader (DM_VK_FXAA=1). Smooths jagged edges in games without strong AA; changes live in the quick menu.", "Off");
-        put(m, "Color vibrance", "Smart vibrance in the present pass that lifts muted and hazy colors without clipping saturated ones. Zero extra passes; changes live in the quick menu.", "Off");
-        put(m, "Micro-contrast", "Gentle S-curve micro-contrast in the present pass without crushing blacks or clipping highlights. Zero extra passes; changes live in the quick menu.", "Off");
+        put(m, "Image enhancement", "One balanced low-power preset: 4x anisotropic filtering and gentle mipmap sharpening (-0.15) from the next start, plus live smart vibrance (+15%), light micro-contrast (+8%), and crisp SGSR edges. Can also be toggled live in the in-game quick menu.", "Off");
         put(m, "CRT filter", "Draws the picture as a CRT shows it: scanlines, and for the CRT looks an aperture-grille mask and a vignette, curved as well. A game can have its own, and the quick menu changes it live.", "Off");
         put(m, "CRT filter on the bottom screen", "Draws the same CRT filter look on a game's companion screen on the bottom screen too, live. Android 13 and later; not on the companion beside the game.", "Off");
         put(m, "Dynamic resolution", "Lets a game draw smaller while a scene is heavy, so its frame rate holds.", "40%");

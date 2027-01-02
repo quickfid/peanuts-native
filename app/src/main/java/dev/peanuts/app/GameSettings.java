@@ -216,6 +216,9 @@ final class GameSettings {
         }
         picture.add(new Ui.Setting(a, "🔎", "Anisotropic filtering", v -> aniso(a, g, again)).value(dflt(PictureTune.ownAniso(a, id), PictureTune.ANISO_SHORT[PictureTune.aniso(a, id)])).chevron(a));
         picture.add(new Ui.Setting(a, "🎞️", "Mipmap sharpness", v -> mip(a, g, again)).value(dflt(PictureTune.ownMip(a, id), PictureTune.MIP_SHORT[PictureTune.mip(a, id)])).chevron(a));
+        { Ui.Setting fx = new Ui.Setting(a, "〰️", "Smooth edges (FXAA)", null).toggle(a, PictureTune.fxaa(a, id), (b, on) -> { PictureTune.fxaa(a, id, on); refresh[0].run(); });
+          fx.says("On: softens jagged edges in one pass", "Off");
+          picture.add(fx); }
         picture.add(new Ui.Setting(a, "🎨", "Color vibrance", v -> vibrance(a, g, again)).value(dflt(PictureTune.ownVibrance(a, id), PictureTune.VIB_SHORT[PictureTune.vibrance(a, id)])).chevron(a));
         picture.add(new Ui.Setting(a, "🌗", "Micro-contrast", v -> contrast(a, g, again)).value(dflt(PictureTune.ownContrast(a, id), PictureTune.CON_SHORT[PictureTune.contrast(a, id)])).chevron(a));
         picture.add(new Ui.Setting(a, "📺", "Display", v -> display(a, g, again)).value(displayLabel(a, g)).chevron(a));   // displayLabel (Fill; the opened card's, #701 review)

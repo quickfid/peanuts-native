@@ -31,6 +31,7 @@ public final class GameHelp {
         m.put("SGSR sharpness", "How strongly SGSR 1 sharpens edges (0 = bilinear without edge pass, Default = Qualcomm 2.0). Changes at once in a running game.");
         m.put("Anisotropic filtering", "Forces 2x, 4x, or 8x anisotropic filtering on mipmapped color textures so floors, roads, and walls stay sharp at oblique angles without hurting watts. From the next start.");
         m.put("Mipmap sharpness", "Applies a small safe negative mipmap LOD bias (-0.15, -0.30, or -0.50) to trilinear color textures only, skipping blur and shadow samplers. From the next start.");
+        m.put("Smooth edges (FXAA)", "Fast single-pass edge anti-aliasing inside the present shader (DM_VK_FXAA=1). Smooths jagged lines in games without strong AA; changes at once in a running game.");
         m.put("Color vibrance", "Smart vibrance in the present pass: boosts muted and hazy tones while protecting already saturated colors. Zero extra passes; changes at once in a running game.");
         m.put("Micro-contrast", "Gentle monotonic S-curve contrast in the present pass without crushing shadows or clipping highlights. Zero extra passes; changes at once in a running game.");
         m.put("Display", "Fit keeps the game's shape with bars at its sides, Stretch fills the screen, and Fill lets a game that can draw for this screen's shape fill it.");

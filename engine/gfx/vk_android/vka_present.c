@@ -538,7 +538,8 @@ static int sgsr_wanted(void) { return VKA_ENV("DM_VK_PRESENT_SGSR", 0) != 0; }
 static float sgsr_sharp(void) { float s = (float)VKA_ENVF("DM_VK_SGSR_SHARP", 2.0); return s < 0.0f ? 0.0f : s > 4.0f ? 4.0f : s; }
 static float present_vibrance(void) { float v = (float)VKA_ENVF("DM_VK_VIBRANCE", 0.0) * 0.01f; return v < -0.5f ? -0.5f : v > 0.6f ? 0.6f : v; }
 static float present_contrast(void) { float c = (float)VKA_ENVF("DM_VK_CONTRAST", 0.0) * 0.01f; return c < 0.0f ? 0.0f : c > 0.35f ? 0.35f : c; }
-static int color_tune_wanted(void) { return fabsf(present_vibrance()) > 0.005f || present_contrast() > 0.005f; }
+static int fxaa_wanted(void) { return VKA_ENV("DM_VK_FXAA", 0) != 0; }
+static int color_tune_wanted(void) { return fabsf(present_vibrance()) > 0.005f || present_contrast() > 0.005f || fxaa_wanted(); }
 // The layout, sets and sampler once, the pipeline per swapchain format: 1 = ready. A failure is logged once and leaves the present's own scaling
 static int sgsr_ready(VkFormat fmt) {
     if (g_sgp.state > 0 && g_sgp.fmt == fmt) return 1;
@@ -568,7 +569,7 @@ static int sgsr_ready(VkFormat fmt) {
     VLOG("SGSR 1 upscale on (Snapdragon Game Super Resolution 1, BSD-3-Clause)");
     return 1;
 }
-// The texture's crop [cx, cx + cw) x [cy, cy + ch) scaled with SGSR 1 (or color-only single-pass when do_edge == 0) into [dx, dx + dw) x [dy, dy + dh) of swapchain image idx
+// The texture's crop [cx, cx + cw) x [cy, cy + ch) scaled with SGSR 1 (or color/FXAA single-pass when do_edge == 0) into [dx, dx + dw) x [dy, dy + dh) of swapchain image idx
 // (turned by g_pre as crt_copy), the rest black. 0 = nothing recorded (the texture has no view to sample): the caller scales the picture as before
 static int sgsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, int cx, int cy, int cw, int ch, int dx, int dy, int dw, int dh, int do_edge) {
     static const VkComponentMapping swz_rb = {.r = VK_COMPONENT_SWIZZLE_B, .g = VK_COMPONENT_SWIZZLE_G, .b = VK_COMPONENT_SWIZZLE_R, .a = VK_COMPONENT_SWIZZLE_A};
@@ -583,7 +584,7 @@ static int sgsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
     if (vka_present_origin_ll()) { uv[1] = (cy + ch) / th; uv[3] = -uv[3]; }   // lower-left origin: the window texture is stored bottom-up (vka_present_origin_ll)
     uint32_t pc[20];
     memcpy(&pc[0], m, sizeof m);
-    float f[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], 1.0f / tw, 1.0f / th, tw, th, do_edge ? sgsr_sharp() : 0.0f, present_vibrance(), present_contrast(), 0.0f};
+    float f[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], 1.0f / tw, 1.0f / th, tw, th, do_edge ? sgsr_sharp() : 0.0f, present_vibrance(), present_contrast(), fxaa_wanted() ? 1.0f : 0.0f};
     memcpy(&pc[6], f, sizeof f);
     onepass_draw(cb, idx, g_sgp.pipe, g_sgp.lay, g_sgp.set[k], pc, sizeof pc, &v);
     return 1;

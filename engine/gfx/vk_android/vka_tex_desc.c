@@ -1482,8 +1482,9 @@ uint64_t vka_tex_bind_epoch(void) {
 int vka_tex_img_samp_peek(int tid, int sid, uint8_t dim, uint64_t frame, uint64_t fence, VkImageView *out_v, VkSampler *out_s) {
     if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8 || !g_tver || !g_sver) return 0;
     ismemo *m = &g_ism[(((unsigned)tid * 131u) ^ ((unsigned)sid * 17u) ^ (unsigned)dim) & 4095];
+    if (m->tid != tid || m->sid != sid || m->dim != dim) return 0;
     uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire);
-    if (m->tid != tid || m->sid != sid || m->dim != dim || m->gen != gen) return 0;
+    if (m->gen != gen) return 0;
     uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
     uint64_t sg = atomic_load_explicit(&g_samp_reg_gen, memory_order_acquire);
     if (m->rg != rg || m->sg != sg) {
@@ -1503,31 +1504,36 @@ int vka_tex_img_samp_rec(int tid, int sid, VkCommandBuffer cb, uint8_t dim, uint
     if (tid <= 0 || tid >= (1 << 20) || sid < 0 || sid >= 4096 * 8) return 0;   // 32,768 sampler IDs, every pool's span (bindless_init_once)
     int use_memo = g_tver && g_sver && tex_memo_on();
     ismemo *m = &g_ism[(((unsigned)tid * 131u) ^ ((unsigned)sid * 17u) ^ (unsigned)dim) & 4095];
-    uint64_t rg = use_memo ? atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire) : 0;
-    uint64_t sg = use_memo ? atomic_load_explicit(&g_samp_reg_gen, memory_order_acquire) : 0;
-    uint32_t gen = use_memo ? atomic_load_explicit(&g_tgen, memory_order_acquire) : 0;
-    if (__builtin_expect(use_memo && m->tid == tid && m->sid == sid && m->dim == dim && m->gen == gen, 1)) {
-        if (__builtin_expect(m->rg == rg && m->sg == sg, 1)) {
-            if (vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im)) {
-                if (m->im->last_frame != frame) m->im->last_frame = frame;
-                if (m->im->last_fence != fence) m->im->last_fence = fence;
-                *out_v = m->v; *out_s = m->s;
-                return 1;
-            }
-        } else {
-            if (g_tisbuf && atomic_load_explicit(&g_tisbuf[tid], memory_order_acquire)) return 0;
-            uint32_t tv = (m->rg == rg) ? m->tver : atomic_load_explicit(&g_tver[tid], memory_order_acquire);
-            uint32_t sv = (!sid || m->sg == sg) ? m->sver : atomic_load_explicit(&g_sver[sid], memory_order_acquire);
-            if (m->tver == tv && m->sver == sv && vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im)) {
-                m->rg = rg; m->sg = sg;
-                if (m->im->last_frame != frame) m->im->last_frame = frame;
-                if (m->im->last_fence != fence) m->im->last_fence = fence;
-                *out_v = m->v; *out_s = m->s;
-                return 1;
+    if (__builtin_expect(use_memo && m->tid == tid && m->sid == sid && m->dim == dim, 1)) {
+        uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire);
+        if (__builtin_expect(m->gen == gen, 1)) {
+            uint64_t rg = atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire);
+            uint64_t sg = atomic_load_explicit(&g_samp_reg_gen, memory_order_acquire);
+            if (__builtin_expect(m->rg == rg && m->sg == sg, 1)) {
+                if (vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im)) {
+                    if (m->im->last_frame != frame) m->im->last_frame = frame;
+                    if (m->im->last_fence != fence) m->im->last_fence = fence;
+                    *out_v = m->v; *out_s = m->s;
+                    return 1;
+                }
+            } else {
+                if (g_tisbuf && atomic_load_explicit(&g_tisbuf[tid], memory_order_acquire)) return 0;
+                uint32_t tv = (m->rg == rg) ? m->tver : atomic_load_explicit(&g_tver[tid], memory_order_acquire);
+                uint32_t sv = (!sid || m->sg == sg) ? m->sver : atomic_load_explicit(&g_sver[sid], memory_order_acquire);
+                if (m->tver == tv && m->sver == sv && vksm_stamp_valid(g_tmap_gen, m->stamp) && !in_fb(m->im)) {
+                    m->rg = rg; m->sg = sg;
+                    if (m->im->last_frame != frame) m->im->last_frame = frame;
+                    if (m->im->last_fence != fence) m->im->last_fence = fence;
+                    *out_v = m->v; *out_s = m->s;
+                    return 1;
+                }
             }
         }
     }
     if (g_tisbuf && atomic_load_explicit(&g_tisbuf[tid], memory_order_acquire)) return 0;
+    uint64_t rg = use_memo ? atomic_load_explicit(&g_tex_reg_gen, memory_order_acquire) : 0;
+    uint64_t sg = use_memo ? atomic_load_explicit(&g_samp_reg_gen, memory_order_acquire) : 0;
+    uint32_t gen = use_memo ? atomic_load_explicit(&g_tgen, memory_order_acquire) : 0;
     uint32_t tver = use_memo ? atomic_load_explicit(&g_tver[tid], memory_order_acquire) : 0;
     uint32_t sver = (use_memo && sid) ? atomic_load_explicit(&g_sver[sid], memory_order_acquire) : 0;
     VkFormat fmt = VK_FORMAT_UNDEFINED;

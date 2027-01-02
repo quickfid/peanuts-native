@@ -408,6 +408,8 @@ public final class MainActivity extends Activity {
         mipRow = new Ui.Setting(this, "🎞️", "Mipmap sharpness", v -> pick("Mipmap sharpness", PictureTune.MIP_NAMES, PictureTune.mip(this),
                 w -> PictureTune.mipDefault(this, w))).chevron(this);
         perf.addView(mipRow.view);
+        perf.addView(new Ui.Setting(this, "〰️", "Smooth edges (FXAA)", null).toggle(this, PictureTune.fxaa(this), (b, on) -> PictureTune.fxaaDefault(this, on))
+                .value("Softens jagged edges in one pass").view);
         vibRow = new Ui.Setting(this, "🎨", "Color vibrance", v -> pick("Color vibrance", PictureTune.VIB_NAMES, PictureTune.vibrance(this),
                 w -> PictureTune.vibranceDefault(this, w))).chevron(this);
         perf.addView(vibRow.view);

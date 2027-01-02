@@ -57,6 +57,7 @@ public final class SettingsHelp {
         put(m, "SGSR sharpness", "How strongly SGSR 1 sharpens edges (Off = bilinear without edge pass, Default = 2.0). A game can have its own, and the quick menu changes it live.", "Default");
         put(m, "Anisotropic filtering", "Forces 2x, 4x, or 8x anisotropic filtering on mipmapped color textures so surfaces stay sharp at angles at virtually zero power cost. From the next start.", "Auto");
         put(m, "Mipmap sharpness", "Applies a small safe negative mipmap LOD bias (-0.15, -0.30, or -0.50) to trilinear color textures only, skipping blur and shadow samplers. From the next start.", "Off");
+        put(m, "Smooth edges (FXAA)", "Fast single-pass edge anti-aliasing inside the present shader (DM_VK_FXAA=1). Smooths jagged edges in games without strong AA; changes live in the quick menu.", "Off");
         put(m, "Color vibrance", "Smart vibrance in the present pass that lifts muted and hazy colors without clipping saturated ones. Zero extra passes; changes live in the quick menu.", "Off");
         put(m, "Micro-contrast", "Gentle S-curve micro-contrast in the present pass without crushing blacks or clipping highlights. Zero extra passes; changes live in the quick menu.", "Off");
         put(m, "CRT filter", "Draws the picture as a CRT shows it: scanlines, and for the CRT looks an aperture-grille mask and a vignette, curved as well. A game can have its own, and the quick menu changes it live.", "Off");

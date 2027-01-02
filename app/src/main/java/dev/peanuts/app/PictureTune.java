@@ -95,6 +95,17 @@ final class PictureTune {
         push(c, id);
     }
 
+    // ---- Fast single-pass FXAA (live) ----
+    static boolean fxaa(Context c) { return Prefs.of(c).getBoolean("pt_fxaa", false); }
+    static void fxaaDefault(Context c, boolean on) { Prefs.of(c).edit().putBoolean("pt_fxaa", on).commit(); }
+    static boolean ownFxaa(Context c, String id) { return Prefs.of(c).contains(Prefs.gameKey("pt_fxaa", id)); }
+    static boolean fxaa(Context c, String id) { return Prefs.of(c).getBoolean(Prefs.gameKey("pt_fxaa", id), fxaa(c)); }
+    static void fxaa(Context c, String id, Boolean on) {
+        if (on == null) Prefs.of(c).edit().remove(Prefs.gameKey("pt_fxaa", id)).commit();
+        else Prefs.of(c).edit().putBoolean(Prefs.gameKey("pt_fxaa", id), on).commit();
+        push(c, id);
+    }
+
     /** Host environment lines for game launch (env.txt / Extra environment come later and win). */
     static void env(Context c, String id, List<String> env) {
         int a = ANISO_VALUES[aniso(c, id)];
@@ -107,14 +118,16 @@ final class PictureTune {
         if (v != 0) env.add("DM_VK_VIBRANCE=" + v);
         int con = CON_VALUES[contrast(c, id)];
         if (con != 0) env.add("DM_VK_CONTRAST=" + con);
+        if (fxaa(c, id)) env.add("DM_VK_FXAA=1");
     }
 
     /** Live present-shader lines pushed through DM_CTL when changed in-game or while running. */
     static List<String> liveLines(Context c, String id) {
-        List<String> out = new ArrayList<>(3);
+        List<String> out = new ArrayList<>(4);
         out.add(String.format(Locale.US, "DM_VK_SGSR_SHARP=%.2f", SGSR_VALUES[sgsrSharp(c, id)]));
         out.add("DM_VK_VIBRANCE=" + VIB_VALUES[vibrance(c, id)]);
         out.add("DM_VK_CONTRAST=" + CON_VALUES[contrast(c, id)]);
+        out.add("DM_VK_FXAA=" + (fxaa(c, id) ? 1 : 0));
         return out;
     }
 

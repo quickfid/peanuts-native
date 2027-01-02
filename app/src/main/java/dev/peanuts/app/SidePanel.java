@@ -312,7 +312,7 @@ final class SidePanel extends FrameLayout {
         for (int i = 0; i < TAB_NAMES.length; i++) {
             TextView t = (TextView) tabs.getChildAt(i);
             int room = t.getWidth() - t.getPaddingLeft() - t.getPaddingRight();
-            float w = p.measureText(TAB_NAMES[i]);
+            float w = p.measureText(t.getText().toString());
             if (room > 0 && w > room) fit = Math.min(fit, 16 * room / w);
         }
         float size = Math.max(10, (float) Math.floor(fit * 2) / 2);
@@ -756,6 +756,7 @@ final class SidePanel extends FrameLayout {
         picture(k);
 
         k.section("Image enhancement");
+        k.toggle(0, "clarity", "Smooth edges (FXAA)", "Softens jagged edges in one pass. Changes now.", PictureTune.fxaa(act, g), on -> PictureTune.fxaa(act, g, on));
         if (!Prefs.dlssGame(g) && GameUpscaler.mode(act, g) == GameUpscaler.MODE_DEFAULT) {
             k.notches(ID_SGSR_SHARP, "sharpness", "SGSR sharpness", "Edge sharpening strength for SGSR 1. Changes now.", PictureTune.SGSR_NAMES,
                     PictureTune.sgsrSharp(act, g), i -> PictureTune.SGSR_NAMES[i], i -> PictureTune.sgsrSharp(act, g, i));

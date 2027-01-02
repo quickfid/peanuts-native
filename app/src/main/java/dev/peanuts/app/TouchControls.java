@@ -1342,7 +1342,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 long held = t - waitT[s];
                 swT[s] = waitT[s]; waitT[s] = -1;
                 if (st != StickFloat.FLOAT) {   // lifted before it moved: a tap where it came down goes to the game's touchscreen, a rested thumb to nothing
-                    floatId[s] = -1; invalidate();   // drawn back home
+                    floatId[s] = -1; if (editing || smode[s] != StickFloat.SWIPE) invalidateNow();   // drawn back home
                     if (st == StickFloat.TAP && input) tap(s, waitX[s] / w, waitY[s] / h, held);
                     return;
                 }
@@ -1357,7 +1357,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 removeCallbacks(rest[s]);
                 if (!up) postDelayed(rest[s], StickFloat.SWIPE_REST_MS);
             } else { x += floatDx[s]; y += floatDy[s]; }
-            if (up) { floatId[s] = -1; invalidate(); }   // drawn back home
+            if (up) { floatId[s] = -1; if (editing || smode[s] != StickFloat.SWIPE) invalidateNow(); }   // drawn back home
         }
         give(action, id, x / w, y / h, major / h);   // with the contact size (input_map.c: Contact area)
     }
@@ -1400,9 +1400,12 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         return play(e);
     }
 
-    // Visual-only stick redraw throttle during live play (NEVER delays Native.touch2 input):
-    // skips redraws for undrawn Swipe sticks and caps continuous knob redraws at ~30 Hz (33 ms)
+    // Visual-only stick redraw throttle during live play (NEVER delays or filters Native.touch2 input):
+    // skips redraws for undrawn Swipe sticks, ignores sub-2px thumb micro-jitter while holding a direction,
+    // and caps continuous knob redraws at ~30 Hz (33 ms); center/release transitions still snap immediately
     private static final long STICK_DRAW_MS = 33L;
+    private static final float STICK_VIS_EPS2 = 0.035f * 0.035f;   // ~1.5-2 px knob shift on 1080p: invisible visually, stops steady-hold 30 Hz redraws
+    private final float[] drawnSticks = new float[4];
     private long lastStickDrawMs;
     private boolean stickDrawPending;
     private final Runnable stickDrawFlush = () -> {
@@ -1458,7 +1461,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                     ownPtr.put(id, own); held[own] = true;
                     if (kind[own] == BUTTON) { timed.press(own, list.get(src[own]), android.os.SystemClock.uptimeMillis()); runTimed(); }
                     if (haptics) pressFeel.play();
-                    invalidate();
+                    invalidateNow();
                     break;
                 }
                 int fs = (smode[0] != StickFloat.FIXED || smode[1] != StickFloat.FIXED) && active()   // inactive: the touchscreen's; Hidden and Swipe: a stick takes its half
@@ -1467,16 +1470,23 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 if (fs >= 0) {
                     int s = stick[fs]; floatId[s] = id; floatDx[s] = cx[fs] - PARK * getWidth() - e.getX(i); floatDy[s] = cy[fs] - e.getY(i); floatR[s] = r[fs];   // onto the parked stick
                     waitX[s] = e.getX(i); waitY[s] = e.getY(i); waitT[s] = e.getEventTime();   // sent once it moves or lifts (send)
-                    invalidate();   // drawn under the thumb now, in this frame, not only once it moves
+                    if (editing || smode[s] != StickFloat.SWIPE) invalidateNow();   // drawn under the thumb now, in this frame, not only once it moves
                     break;
                 }
                 if (!beside && active() && !onControls(e.getX(i), e.getY(i))) { dropped.add(id); break; }   // Touch beside the buttons off: not the game's touchscreen
                 send(act, id, e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
                 break;
             }
-            case MotionEvent.ACTION_MOVE:
-                for (int i = 0; i < e.getPointerCount(); i++) if (e.getPointerId(i) != toggleId && !dropped.contains(e.getPointerId(i)) && !ownPtr.containsKey(e.getPointerId(i))) send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
+            case MotionEvent.ACTION_MOVE: {
+                boolean sent = false;
+                for (int i = 0; i < e.getPointerCount(); i++)
+                    if (e.getPointerId(i) != toggleId && !dropped.contains(e.getPointerId(i)) && !ownPtr.containsKey(e.getPointerId(i))) {
+                        send(act, e.getPointerId(i), e.getX(i), e.getY(i), e.getEventTime(), e.getTouchMajor(i));
+                        sent = true;
+                    }
+                if (!sent) return true;
                 break;
+            }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
                 int i = e.getActionIndex(), id = e.getPointerId(i);
@@ -1489,7 +1499,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 if (dropped.remove(id)) { scheduleHide(); return true; }
                 Integer own = ownPtr.remove(id);
                 if (own != null) {
-                    held[own] = ownPtr.containsValue(own); invalidate();   // a second finger may still be on it
+                    held[own] = ownPtr.containsValue(own); invalidateNow();   // a second finger may still be on it
                     if (kind[own] == BUTTON) { if (!held[own]) { timed.release(own); runTimed(); } }
                     else if (ownHit(e.getX(i), e.getY(i)) == own) {
                         note("on-screen controls: " + (kind[own] == HOME ? "Home" : "Capture") + " pressed");
@@ -1507,7 +1517,7 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
                 dropped.clear(); ownPtr.clear(); Arrays.fill(held, false); stopTimed();
                 toggleId = -1;
                 removeCallbacks(longPress);
-                Arrays.fill(floatId, -1); invalidate();   // a floated stick goes back home, also at zero tilt
+                Arrays.fill(floatId, -1); invalidateNow();   // a floated stick goes back home, also at zero tilt
                 send(act, 0, 0, 0, 0, 0);
                 break;
             default:
@@ -1540,13 +1550,17 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
         if (tick && haptics) pressFeel.play();
         if (btnChanged) { invalidateNow(); return; }
         if (!lChg && !rChg) return;
-        // Skip visual redraws when only an undrawn stick (Swipe in live play) changed
-        boolean lVis = lChg && (editing || smode[0] != StickFloat.SWIPE && (smode[0] != StickFloat.HIDDEN || floatId[0] >= 0));
-        boolean rVis = rChg && (editing || smode[1] != StickFloat.SWIPE && (smode[1] != StickFloat.HIDDEN || floatId[1] >= 0));
+        // Skip visual redraws when only an undrawn stick (Swipe in live play) changed, or knob moved < ~2 px since last draw
+        boolean lEdge = (drawnSticks[0] == 0 && drawnSticks[1] == 0) != (sticks[0] == 0 && sticks[1] == 0);
+        boolean rEdge = (drawnSticks[2] == 0 && drawnSticks[3] == 0) != (sticks[2] == 0 && sticks[3] == 0);
+        float ldx = sticks[0] - drawnSticks[0], ldy = sticks[1] - drawnSticks[1];
+        float rdx = sticks[2] - drawnSticks[2], rdy = sticks[3] - drawnSticks[3];
+        boolean lMoved = editing ? lChg : (lEdge || ldx * ldx + ldy * ldy >= STICK_VIS_EPS2);
+        boolean rMoved = editing ? rChg : (rEdge || rdx * rdx + rdy * rdy >= STICK_VIS_EPS2);
+        boolean lVis = lMoved && (editing || smode[0] != StickFloat.SWIPE && (smode[0] != StickFloat.HIDDEN || floatId[0] >= 0));
+        boolean rVis = rMoved && (editing || smode[1] != StickFloat.SWIPE && (smode[1] != StickFloat.HIDDEN || floatId[1] >= 0));
         if (!lVis && !rVis) return;
-        boolean edge = lVis && ((s0 == 0 && s1 == 0) != (sticks[0] == 0 && sticks[1] == 0))
-                || rVis && ((s2 == 0 && s3 == 0) != (sticks[2] == 0 && sticks[3] == 0));
-        if (edge || editing) invalidateNow();
+        if ((lVis && lEdge) || (rVis && rEdge) || editing) invalidateNow();
         else scheduleStickDraw();
     }
 
@@ -1608,7 +1622,8 @@ final class TouchControls extends View implements dev.peanuts.companion.ArrangeS
             if (kind[i] == STICK) {
                 int s = stick[i];
                 boolean fl = floatId[s] >= 0;   // Floating and Hidden: drawn where the thumb came down from the touch-down on, also while its input waits
-                if (!editing && smode[s] == StickFloat.SWIPE || (!editing || trying) && smode[s] == StickFloat.HIDDEN && !fl) continue;   // Hidden: only under the thumb; Swipe: never (the editor shows both, Try a swipe's tilt)
+                if (!editing && smode[s] == StickFloat.SWIPE || (!editing || trying) && smode[s] == StickFloat.HIDDEN && !fl) { drawnSticks[2 * s] = drawnSticks[2 * s + 1] = 0f; continue; }   // Hidden: only under the thumb; Swipe: never (the editor shows both, Try a swipe's tilt)
+                drawnSticks[2 * s] = sticks[2 * s]; drawnSticks[2 * s + 1] = sticks[2 * s + 1];
                 painter.stick(c, list.get(src[i]).id, fl ? waitX[s] : cx[i], fl ? waitY[s] : cy[i], r[i], sticks[2 * s], sticks[2 * s + 1], rgb);
             }
             else if (kind[i] == DPAD) {

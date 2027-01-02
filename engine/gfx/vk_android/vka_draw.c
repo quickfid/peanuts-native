@@ -2165,13 +2165,16 @@ static void set_no_nulls(void) {
     }
 }
 // The writes of g_w bound: pushed (only what changed since the last push) or as a set, and the texture pool set
+static struct { VkPipelineLayout layout; VkDescriptorSet s0, s1; } g_pool_bind[2];
 static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool) {
+    int c = bp == VK_PIPELINE_BIND_POINT_COMPUTE;
     uint64_t t2_ = g_prof ? cntvct() : 0;
+    if (g_pool_bind[c].layout && g_pool_bind[c].layout != lay->layout) g_pool_bind[c].layout = VK_NULL_HANDLE;
     if (lay->push) { int ps = g_w.n ? push_same(bp, lay->layout) : 1;
                      if (ps == 0) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_w.n, g_w.w);
                      else if (ps == 2) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_dwn, g_dw); }
     else {
-        g_pd[bp == VK_PIPELINE_BIND_POINT_COMPUTE].n = 0;   // set 0 bound as a set: the last push is no longer what the draws see
+        g_pd[c].n = 0;   // set 0 bound as a set: the last push is no longer what the draws see
         VkDescriptorSet set = set_alloc(lay->set0); if (!set) return 0;
         for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
         set_no_nulls();
@@ -2182,7 +2185,12 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
     if (any_pool) vka_tex_pfb_draw();   // (its pool reads are reported: this submission copies the bitmap out, vka_tex_desc.c "Texture pool reads")
     if (any_pool) {   // set 1 the pool, and in the same call set 2 the pool reads' bitmap when they are reported (vka_tex_desc.c "Texture pool reads")
         VkDescriptorSet ps[2] = {vka_bindless_set(), vka_pfb_set()};
-        if (ps[0]) vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 1, ps[1] ? 2 : 1, ps, 0, NULL); else VRED_ONCE("a shader reads the texture pool and there is no pool set");
+        if (ps[0]) {
+            if (g_pool_bind[c].layout != lay->layout || g_pool_bind[c].s0 != ps[0] || g_pool_bind[c].s1 != ps[1]) {
+                vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 1, ps[1] ? 2 : 1, ps, 0, NULL);
+                g_pool_bind[c].layout = lay->layout; g_pool_bind[c].s0 = ps[0]; g_pool_bind[c].s1 = ps[1];
+            }
+        } else VRED_ONCE("a shader reads the texture pool and there is no pool set");
     }
     return 1;
 }
@@ -2631,7 +2639,7 @@ static void ds_forget(void) {
     memset(DY.sop, 0xff, sizeof DY.sop); memset(DY.smask, 0xff, sizeof DY.smask);
     DY.s_dyn = 0;
 }
-void vka_dyn_invalidate(void) { DY.valid = 0; DY.s_dyn = 0; VB.valid = 0; VBC.valid = 0; IB.valid = 0; g_pd[0].n = g_pd[1].n = 0; inst_reset(); }
+void vka_dyn_invalidate(void) { DY.valid = 0; DY.s_dyn = 0; VB.valid = 0; VBC.valid = 0; IB.valid = 0; g_pd[0].n = g_pd[1].n = 0; g_pool_bind[0].layout = g_pool_bind[1].layout = VK_NULL_HANDLE; inst_reset(); }
 #define PT(i) do { if (g_prof) { uint64_t t_ = cntvct(); if ((i) > 0 && g_pt_ph == (i) - 1) g_pt[(i) > 0 ? (i) - 1 : 0] += t_ - g_pt_last; g_pt_last = t_; g_pt_ph = (i); } } while (0)
 // ---------- Instanced runs (DM_VK_INSTANCE) ----------
 // Donkey Kong Bananza draws many objects as runs of draws that repeat one mesh (the same pipeline, index range, base vertex and vertex streams) and differ only in where one
@@ -3490,7 +3498,7 @@ DRAW_STEP int draw_bind(draw_st *c) {
             if (istart) {
                 vk.vkCmdBindPipeline(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, ip); DY.pipe = ip; VB.valid = 0;
                 g_w.bi[i_wv].range = wv; g_w.bi[i_wp].range = wp;
-                vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay->layout, 0, g_w.n, g_w.w); g_pd[0].n = 0;
+                vk.vkCmdPushDescriptorSetKHR(g_cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay->layout, 0, g_w.n, g_w.w); g_pd[0].n = 0; g_pool_bind[0].layout = VK_NULL_HANDLE;
                 RUN.ipipe = ip; RUN.wv = i_wv; RUN.wp = i_wp; RUN.win_v = wv; RUN.win_p = wp; RUN.n = 1;   // bounded draw ranges
                 RUN.table = (uint32_t *)i_ta.ptr; RUN.args = (uint32_t *)i_aa.ptr; RUN.table[0] = 0;
             } else if (!sets_push(lay, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dry_pool)) { g_skipped++; return 0; }
@@ -4190,9 +4198,9 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
           if (!fmt_ok) VRED("NDSR blit: format %d -> %d cannot be blitted with a linear filter on this device: FSR or the network (DM_VK_NDSR)", a->f.vk, b->f.vk);
         }
         // g_pd[1].n = 0: a pass of vka_ndsr.c pushed set 0 with its own layout, so the dispatches' last push is no longer bound: the next dispatch pushes again (push_same)
-        if (fits && mode == 4 && (ndsr_sgsr(g_cb, tin, tout, a, b, fb, sq) || ndsr_fsr(g_cb, tin, tout, a, b, fb, sq, 0))) { g_pd[1].n = 0; g_dispatches++; return; }   // SGSR 1, else FSR 1
+        if (fits && mode == 4 && (ndsr_sgsr(g_cb, tin, tout, a, b, fb, sq) || ndsr_fsr(g_cb, tin, tout, a, b, fb, sq, 0))) { g_pd[1].n = 0; g_pool_bind[1].layout = VK_NULL_HANDLE; g_dispatches++; return; }   // SGSR 1, else FSR 1
         // FSR 1, or for sqrt(colour) every mode (a blit cannot square), as compute passes; then the blit; else the network
-        if (fits && (mode == 2 || sq) && ndsr_fsr(g_cb, tin, tout, a, b, fb, sq, mode == 2 ? 0 : mode == 3 ? 2 : 1)) { g_pd[1].n = 0; g_dispatches++; return; }
+        if (fits && (mode == 2 || sq) && ndsr_fsr(g_cb, tin, tout, a, b, fb, sq, mode == 2 ? 0 : mode == 3 ? 2 : 1)) { g_pd[1].n = 0; g_pool_bind[1].layout = VK_NULL_HANDLE; g_dispatches++; return; }
         if (fits && !sq && fmt_ok > 0 && a->f.vk == fa && b->f.vk == fb &&   // (a blit copies the images' own formats: only where they are the textures')
              (a->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && (b->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
           VkImageLayout la = VK_IMAGE_LAYOUT_GENERAL, lb = VK_IMAGE_LAYOUT_GENERAL;

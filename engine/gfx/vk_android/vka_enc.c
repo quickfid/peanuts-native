@@ -453,11 +453,15 @@ static void *enc_main(void *arg) {
     for (;;) {
         uint64_t h = atomic_load_explicit(&g_head, memory_order_acquire);
         if (t == h) {
-            // Empty: spin while the replay thread is recording (its next call comes within microseconds), then sleep until a call comes
-            for (uint64_t t0 = mono_ns();;) {
-                h = atomic_load_explicit(&g_head, memory_order_acquire); if (h != t) break;
-                if (spin_over(t0)) break;
-                wait_change(&g_head, t);
+            // Empty: spin while the replay thread is recording (its next call comes within microseconds), then sleep until a call comes;
+            // when recording has stopped (g_ecb == NULL), skip the tail WFE spin and enter futex immediately so the core can drop clocks/idle
+            if (atomic_load_explicit(&g_ecb, memory_order_acquire) != VK_NULL_HANDLE) {
+                for (uint64_t t0 = mono_ns();;) {
+                    h = atomic_load_explicit(&g_head, memory_order_acquire); if (h != t) break;
+                    if (atomic_load_explicit(&g_ecb, memory_order_acquire) == VK_NULL_HANDLE) break;
+                    if (spin_over(t0)) break;
+                    wait_change(&g_head, t);
+                }
             }
             if (h == t) {
                 uint32_t s = atomic_load(&g_cseq);   // (an event count, as wait_tail's)
@@ -526,7 +530,8 @@ void vka_enc_start(VkCommandBuffer cb) {
 void vka_enc_stop(void) {
     if (!atomic_load_explicit(&g_ecb, memory_order_relaxed)) return;
     vka_enc_sync();
-    atomic_store(&g_ecb, VK_NULL_HANDLE);
+    atomic_store_explicit(&g_ecb, VK_NULL_HANDLE, memory_order_release);
+    __asm__ volatile("sev" ::: "memory");
 }
 uint64_t vka_enc_total(void) { return g_n_total; }
 int vka_enc_on(void) { return atomic_load_explicit(&g_ecb, memory_order_relaxed) != VK_NULL_HANDLE; }
